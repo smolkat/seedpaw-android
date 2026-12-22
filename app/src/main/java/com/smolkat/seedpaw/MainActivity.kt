@@ -1,0 +1,275 @@
+package com.smolkat.seedpaw
+
+import android.app.Activity
+import android.os.Build
+import android.os.Bundle
+import android.view.Gravity
+import android.view.View
+import android.view.WindowInsets
+import android.view.WindowInsetsController
+import android.widget.FrameLayout
+import android.widget.LinearLayout
+import android.widget.TextView
+import android.widget.Toast
+import com.smolkat.seedpaw.core.GameMath
+import com.smolkat.seedpaw.core.GameSnapshot
+import com.smolkat.seedpaw.data.GameController
+import com.smolkat.seedpaw.ui.CatdexTab
+import com.smolkat.seedpaw.ui.Dialogs
+import com.smolkat.seedpaw.ui.HabitatTab
+import com.smolkat.seedpaw.ui.MarketTab
+import com.smolkat.seedpaw.ui.Palette
+import com.smolkat.seedpaw.ui.SandboxDrawer
+import com.smolkat.seedpaw.ui.ScoutFuseTab
+import com.smolkat.seedpaw.ui.UiTheme
+
+class MainActivity : Activity() {
+    private enum class Tab(val label: String) {
+        HABITAT("Habitat"),
+        SCOUT("Scout"),
+        MARKET("Market"),
+        CATDEX("Catdex")
+    }
+
+    private lateinit var controller: GameController
+    private lateinit var rootFrame: FrameLayout
+    private lateinit var mainCol: LinearLayout
+    private lateinit var headerBar: LinearLayout
+    private lateinit var tabContainer: FrameLayout
+    private lateinit var navBar: LinearLayout
+
+    private lateinit var coinsText: TextView
+    private lateinit var shardsText: TextView
+    private lateinit var yieldText: TextView
+    private lateinit var sandboxBtn: TextView
+    private lateinit var themeBtn: TextView
+    private val navItems = mutableMapOf<Tab, TextView>()
+
+    private lateinit var habitatTab: HabitatTab
+    private lateinit var scoutFuseTab: ScoutFuseTab
+    private lateinit var marketTab: MarketTab
+    private lateinit var catdexTab: CatdexTab
+
+    private var activeTab = Tab.HABITAT
+    private var lastAppliedTheme = ""
+
+    private val stateListener: (GameSnapshot) -> Unit = { snap ->
+        runOnUiThread { render(snap) }
+    }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        controller = GameController(this)
+        controller.attachToast { msg, celebratory ->
+            runOnUiThread {
+                Toast.makeText(this, msg, Toast.LENGTH_SHORT).show()
+                if (celebratory) UiTheme.celebrateHaptic(rootFrame)
+            }
+        }
+
+        habitatTab = HabitatTab(this, controller)
+        scoutFuseTab = ScoutFuseTab(this, controller)
+        marketTab = MarketTab(this, controller)
+        catdexTab = CatdexTab(this)
+
+        rootFrame = FrameLayout(this)
+        mainCol = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+
+        // Top compact economy bar
+        headerBar = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            val h = UiTheme.dp(this@MainActivity, 14f)
+            val v = UiTheme.dp(this@MainActivity, 10f)
+            setPadding(h, v, h, v)
+        }
+        val walletCol = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        val appTitle = UiTheme.label(this, "SeedPaw", 16f, 0xFFF5F3FF.toInt(), bold = true)
+        appTitle.tag = "title"
+        val curRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+        coinsText = UiTheme.label(this, "0c", 13.5f, 0xFFFBBF24.toInt(), bold = true, tabular = true)
+        shardsText = UiTheme.label(this, "  •  0s", 12.5f, 0xFF34D399.toInt(), bold = true, tabular = true)
+        yieldText = UiTheme.label(this, "  (+0/m)", 11f, 0xFFA5A1C4.toInt(), tabular = true)
+        curRow.addView(coinsText)
+        curRow.addView(shardsText)
+        curRow.addView(yieldText)
+        walletCol.addView(appTitle)
+        walletCol.addView(curRow)
+        headerBar.addView(walletCol, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+
+        sandboxBtn = TextView(this).apply {
+            text = "LAB"
+            setTextSize(11f)
+            gravity = Gravity.CENTER
+            val h = UiTheme.dp(this@MainActivity, 10f)
+            val v = UiTheme.dp(this@MainActivity, 6f)
+            setPadding(h, v, h, v)
+            setOnClickListener {
+                SandboxDrawer.show(this@MainActivity, controller, currentPalette())
+            }
+        }
+        themeBtn = TextView(this).apply {
+            text = "◐"
+            setTextSize(15f)
+            gravity = Gravity.CENTER
+            val h = UiTheme.dp(this@MainActivity, 10f)
+            val v = UiTheme.dp(this@MainActivity, 4f)
+            setPadding(h, v, h, v)
+            setOnClickListener {
+                Dialogs.showThemePicker(this@MainActivity, controller, currentPalette())
+            }
+        }
+        headerBar.addView(sandboxBtn, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { rightMargin = UiTheme.dp(this@MainActivity, 6f) })
+        headerBar.addView(themeBtn)
+        mainCol.addView(headerBar)
+
+        // Tab content frame
+        tabContainer = FrameLayout(this)
+        tabContainer.addView(habitatTab)
+        tabContainer.addView(scoutFuseTab)
+        tabContainer.addView(marketTab)
+        tabContainer.addView(catdexTab)
+        mainCol.addView(tabContainer, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f))
+
+        // Bottom navigation bar
+        navBar = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            val h = UiTheme.dp(this@MainActivity, 10f)
+            val v = UiTheme.dp(this@MainActivity, 8f)
+            setPadding(h, v, h, v)
+        }
+        Tab.entries.forEach { tab ->
+            val tv = TextView(this).apply {
+                text = tab.label
+                gravity = Gravity.CENTER
+                maxLines = 1
+                setTextSize(12f)
+                val v = UiTheme.dp(this@MainActivity, 10f)
+                setPadding(0, v, 0, v)
+                setOnClickListener {
+                    activeTab = tab
+                    render(controller.snapshot)
+                }
+            }
+            navItems[tab] = tv
+            navBar.addView(tv, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
+                leftMargin = UiTheme.dp(this@MainActivity, 3f)
+                rightMargin = UiTheme.dp(this@MainActivity, 3f)
+            })
+        }
+        mainCol.addView(navBar)
+
+        rootFrame.addView(mainCol, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
+        setupInsets()
+        setContentView(rootFrame)
+    }
+
+    override fun onStart() {
+        super.onStart()
+        controller.addListener(stateListener)
+        controller.onStart()
+    }
+
+    override fun onStop() {
+        controller.onStop()
+        controller.removeListener(stateListener)
+        super.onStop()
+    }
+
+    private fun currentPalette(): Palette = UiTheme.resolve(this, controller.snapshot.themeMode)
+
+    private fun render(snap: GameSnapshot) {
+        val p = UiTheme.resolve(this, snap.themeMode)
+        if (lastAppliedTheme != snap.themeMode.name) {
+            lastAppliedTheme = snap.themeMode.name
+            applyChromeTheme(p)
+        }
+
+        // Update live tabular currency header
+        coinsText.text = "${GameMath.formatCoins(snap.coins)}c"
+        shardsText.text = "  •  ${snap.shards}s"
+        yieldText.text = "  (+${GameMath.formatCompact(snap.totalYieldPerMin)}/m)"
+
+        // Show active tab
+        habitatTab.visibility = if (activeTab == Tab.HABITAT) View.VISIBLE else View.GONE
+        scoutFuseTab.visibility = if (activeTab == Tab.SCOUT) View.VISIBLE else View.GONE
+        marketTab.visibility = if (activeTab == Tab.MARKET) View.VISIBLE else View.GONE
+        catdexTab.visibility = if (activeTab == Tab.CATDEX) View.VISIBLE else View.GONE
+
+        navItems.forEach { (tab, tv) ->
+            val selected = tab == activeTab
+            tv.setTextColor(if (selected) p.accent else p.textSecondary)
+            tv.setTypeface(null, if (selected) android.graphics.Typeface.BOLD else android.graphics.Typeface.NORMAL)
+            tv.background = UiTheme.rippleBg(
+                fillColor = if (selected) p.accentSoft else android.graphics.Color.TRANSPARENT,
+                radiusPx = UiTheme.dp(this, 14f).toFloat()
+            )
+        }
+
+        when (activeTab) {
+            Tab.HABITAT -> habitatTab.render(snap, p)
+            Tab.SCOUT -> scoutFuseTab.render(snap, p)
+            Tab.MARKET -> marketTab.render(snap, p)
+            Tab.CATDEX -> catdexTab.render(snap, p)
+        }
+    }
+
+    private fun applyChromeTheme(p: Palette) {
+        rootFrame.setBackgroundColor(p.bg)
+        headerBar.setBackgroundColor(p.bg)
+        navBar.setBackgroundColor(p.surface)
+        coinsText.setTextColor(p.coin)
+        shardsText.setTextColor(p.shard)
+        yieldText.setTextColor(p.textSecondary)
+        (headerBar.findViewWithTag<TextView>("title"))?.setTextColor(p.textPrimary)
+
+        sandboxBtn.setTextColor(p.accent)
+        sandboxBtn.background = UiTheme.rippleBg(
+            p.accentSoft, UiTheme.dp(this, 10f).toFloat(),
+            strokeColor = UiTheme.withAlpha(p.accent, 140),
+            strokeWidthPx = UiTheme.dp(this, 1f).coerceAtLeast(1)
+        )
+        themeBtn.setTextColor(p.textPrimary)
+        themeBtn.background = UiTheme.rippleBg(
+            p.surfaceHigh, UiTheme.dp(this, 10f).toFloat(),
+            strokeColor = p.stroke,
+            strokeWidthPx = UiTheme.dp(this, 1f).coerceAtLeast(1)
+        )
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            val mask = WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS or
+                WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS
+            window.insetsController?.setSystemBarsAppearance(if (p.isLight) mask else 0, mask)
+        } else {
+            @Suppress("DEPRECATION")
+            var flags = window.decorView.systemUiVisibility
+            flags = if (p.isLight) {
+                flags or View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR or View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR
+            } else {
+                flags and (View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR or View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR).inv()
+            }
+            @Suppress("DEPRECATION")
+            window.decorView.systemUiVisibility = flags
+        }
+    }
+
+    private fun setupInsets() {
+        rootFrame.setOnApplyWindowInsetsListener { v, insets ->
+            val top: Int
+            val bottom: Int
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                val bars = insets.getInsets(WindowInsets.Type.systemBars())
+                top = bars.top
+                bottom = bars.bottom
+            } else {
+                @Suppress("DEPRECATION")
+                top = insets.systemWindowInsetTop
+                @Suppress("DEPRECATION")
+                bottom = insets.systemWindowInsetBottom
+            }
+            v.setPadding(0, top, 0, bottom)
+            insets
+        }
+    }
+}

@@ -1,0 +1,36 @@
+package com.smolkat.seedpaw.core
+
+enum class ThemeMode(val label: String) {
+    SYSTEM("Auto"),
+    DARK("Cozy"),
+    AMOLED("OLED"),
+    LIGHT("Pastel")
+}
+
+data class GameSnapshot(
+    val coins: Long,
+    val shards: Long,
+    val commodities: Map<CommodityType, Long>,
+    val cats: List<CatEntity>,
+    val activeFood: FoodTier?,
+    val foodRemainingMinutes: Int,
+    val ownedToys: Set<ToyItem>,
+    val catdexStamps: Set<String>,
+    val totalYieldPerMin: Long,
+    val habitatAppeal: Int,
+    val epicPity: Int,
+    val mythicPity: Int,
+    val marketTick: Long,
+    val commodityOrders: List<CommodityOrder>,
+    val catListings: List<CatListing>,
+    val traitBounties: List<TraitBounty>,
+    val priceHistory: List<PricePoint>,
+    val recentEvents: List<TradeEvent>,
+    val metrics: FaucetSinkMetrics,
+    val ledgerAudit: LedgerAudit,
+    val marketSavvyCount: Int,
+    val effectiveTaxBps: Long,
+    val themeMode: ThemeMode,
+    val pendingOfflineReport: OfflineReport?,
+    val lastScoutedCat: CatEntity?
+)
