@@ -889,7 +889,7 @@ class SeedPawDatabase(context: Context) :
         listing.catEntityId?.let { catId ->
             db.execSQL("UPDATE cats SET is_listed = 0 WHERE id = ?", arrayOf(catId))
         }
-        db.delete("cat_listings", "id = ?", arrayOf(listingId))
+        db.delete("cat_listings", "id = ?", arrayOf(listingId.toString()))
         if (fee > 0L) {
             db.execSQL("UPDATE wallet_state SET coins = ? WHERE id = 1", arrayOf(wallet.coins - fee))
             appendLedger(db, nowWall, LedgerTxType.LISTING_FEE_BURN, -fee, 0L, "cancel-lst-$listingId")
@@ -906,7 +906,7 @@ class SeedPawDatabase(context: Context) :
         }
         val nowWall = System.currentTimeMillis()
         db.execSQL("UPDATE wallet_state SET coins = ? WHERE id = 1", arrayOf(wallet.coins - listing.priceCoins))
-        db.delete("cat_listings", "id = ?", arrayOf(listingId))
+        db.delete("cat_listings", "id = ?", arrayOf(listingId.toString()))
         val id = insertCatRow(db, listing.traits.canonicalSeed, listing.traits.rawSeed, listing.traits.displayName, nowWall, CatOrigin.MARKET.label)
         stampCatdex(db, listing.traits.catdexKey, listing.traits.canonicalSeed, nowWall)
         appendLedger(db, nowWall, LedgerTxType.MARKET_BUY, -listing.priceCoins, 0L, listing.traits.canonicalSeed)
