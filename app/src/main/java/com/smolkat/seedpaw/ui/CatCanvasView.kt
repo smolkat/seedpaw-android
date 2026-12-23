@@ -24,8 +24,7 @@ import kotlin.math.sin
 
 /**
  * 100% Procedural Vector Cat Renderer using Canvas paths & parametric morphology.
- * Supports 60fps breathing, blinking, tail swaying, prismatic aura, and floating purr particles.
- * Zero PNG assets.
+ * Visibility-aware 60fps ticker and zero-allocation onDraw path.
  */
 class CatCanvasView(context: Context) : View(context) {
     var traits: CatTraits? = null
@@ -38,8 +37,7 @@ class CatCanvasView(context: Context) : View(context) {
     var animateIdle: Boolean = true
         set(value) {
             field = value
-            if (value) postOnAnimation(frameTicker)
-            else removeCallbacks(frameTicker)
+            syncTicker()
         }
 
     var showAura: Boolean = true
@@ -54,23 +52,41 @@ class CatCanvasView(context: Context) : View(context) {
     }
     private val path = Path()
     private val rect = RectF()
+    private val scratchRect = RectF()
 
     private val frameTicker = object : Runnable {
         override fun run() {
-            if (!animateIdle || !isAttachedToWindow) return
+            if (!shouldAnimate()) return
             invalidate()
             postOnAnimation(this)
         }
     }
 
+    private fun shouldAnimate(): Boolean = animateIdle && isAttachedToWindow && isShown
+
+    private fun syncTicker() {
+        removeCallbacks(frameTicker)
+        if (shouldAnimate()) postOnAnimation(frameTicker)
+    }
+
     override fun onAttachedToWindow() {
         super.onAttachedToWindow()
-        if (animateIdle) postOnAnimation(frameTicker)
+        syncTicker()
     }
 
     override fun onDetachedFromWindow() {
         removeCallbacks(frameTicker)
         super.onDetachedFromWindow()
+    }
+
+    override fun onVisibilityChanged(changedView: View, visibility: Int) {
+        super.onVisibilityChanged(changedView, visibility)
+        syncTicker()
+    }
+
+    override fun onWindowVisibilityChanged(visibility: Int) {
+        super.onWindowVisibilityChanged(visibility)
+        syncTicker()
     }
 
     override fun onDraw(canvas: Canvas) {
@@ -81,10 +97,62 @@ class CatCanvasView(context: Context) : View(context) {
         if (w <= 4f || h <= 4f) return
         val size = minOf(w, h)
         val timeSec = if (animateIdle) (SystemClock.uptimeMillis() % 100_000L) / 1000f + phaseOffset else 0.4f
-        drawCat(canvas, t, w / 2f, h / 2f, size * 0.44f, timeSec, showAura, showPurrParticles, paint, strokePaint, path, rect)
+        drawCat(
+            canvas = canvas,
+            t = t,
+            cx = w / 2f,
+            cy = h / 2f,
+            radius = size * 0.44f,
+            timeSec = timeSec,
+            showAura = showAura,
+            showPurrParticles = showPurrParticles,
+            paint = paint,
+            strokePaint = strokePaint,
+            path = path,
+            rect = rect,
+            scratchRect = scratchRect
+        )
     }
 
     companion object {
+        // Bounded UI-thread caches so onDraw never allocates SplitMix64 or LinearGradient per frame.
+        private val cosmicOffsetsCache = HashMap<Long, FloatArray>()
+        private val shaderCache = HashMap<Long, LinearGradient>()
+
+        private fun getCosmicOffsets(rawSeed: Long): FloatArray {
+            cosmicOffsetsCache[rawSeed]?.let { return it }
+            if (cosmicOffsetsCache.size > 128) cosmicOffsetsCache.clear()
+            val rng = SplitMix64(rawSeed xor 0xC051C5EEDL)
+            val arr = FloatArray(14)
+            for (i in 0 until 7) {
+                val angle = rng.nextInt(360) * (PI / 180.0)
+                val dist = rng.nextIntRange(18, 65) / 100.0
+                arr[i * 2] = (cos(angle) * dist).toFloat()
+                arr[i * 2 + 1] = (sin(angle) * dist).toFloat()
+            }
+            cosmicOffsetsCache[rawSeed] = arr
+            return arr
+        }
+
+        private fun getPrismaticShader(
+            key: Long,
+            x0: Float,
+            y0: Float,
+            x1: Float,
+            y1: Float,
+            colors: IntArray
+        ): LinearGradient {
+            val fullKey = key xor
+                (java.lang.Float.floatToIntBits(x0).toLong() shl 32) xor
+                java.lang.Float.floatToIntBits(y0).toLong() xor
+                (java.lang.Float.floatToIntBits(x1).toLong() shl 16)
+            shaderCache[fullKey]?.let { return it }
+            if (shaderCache.size > 64) shaderCache.clear()
+            val lg = LinearGradient(x0, y0, x1, y1, colors, null, Shader.TileMode.CLAMP)
+            shaderCache[fullKey] = lg
+            return lg
+        }
+
         fun drawCat(
             canvas: Canvas,
             t: CatTraits,
@@ -97,11 +165,15 @@ class CatCanvasView(context: Context) : View(context) {
             paint: Paint,
             strokePaint: Paint,
             path: Path,
-            rect: RectF
+            rect: RectF,
+            scratchRect: RectF = RectF(),
+            petBounce01: Float = 0f
         ) {
             val pal = t.palette
+            val bounceOffset = if (petBounce01 > 0f) -sin(petBounce01 * PI.toFloat()) * radius * 0.24f else 0f
+            val effectiveCy = cy + bounceOffset
             val breath = sin(timeSec * 2.1f) * radius * 0.032f
-            val tailSway = sin(timeSec * 2.8f) * 0.16f
+            val tailSway = sin(timeSec * (if (petBounce01 > 0f) 7.5f else 2.8f)) * 0.16f
             val blinkPhase = (timeSec % 4.2f)
             val isBlinking = blinkPhase > 3.96f && blinkPhase < 4.14f
 
@@ -117,18 +189,24 @@ class CatCanvasView(context: Context) : View(context) {
                 paint.shader = null
                 paint.style = Paint.Style.FILL
                 paint.color = UiTheme.withAlpha(pal.auraArgb, auraAlpha)
-                canvas.drawCircle(cx, cy + radius * 0.04f, radius * 1.12f * pulse, paint)
+                canvas.drawCircle(cx, effectiveCy + radius * 0.04f, radius * 1.12f * pulse, paint)
             }
 
-            // Ground shadow
+            // Ground shadow (shrinks slightly during pet hop)
             paint.shader = null
             paint.style = Paint.Style.FILL
             paint.color = 0x33000000
-            rect.set(cx - radius * 0.66f, cy + radius * 0.68f, cx + radius * 0.66f, cy + radius * 0.90f)
+            val shadowScale = 1f - (if (petBounce01 > 0f) sin(petBounce01 * PI.toFloat()) * 0.22f else 0f)
+            rect.set(
+                cx - radius * 0.66f * shadowScale,
+                cy + radius * 0.68f,
+                cx + radius * 0.66f * shadowScale,
+                cy + radius * 0.90f
+            )
             canvas.drawOval(rect, paint)
 
             // Tail behind body
-            drawTail(canvas, t.tailType, pal.primaryArgb, pal.secondaryArgb, cx, cy, radius, tailSway, strokePaint, paint, path)
+            drawTail(canvas, t.tailType, pal.primaryArgb, pal.secondaryArgb, cx, effectiveCy, radius, tailSway, strokePaint, paint, path)
 
             // Body dimensions by Build
             val bodyW = when (t.bodyBuild) {
@@ -141,14 +219,14 @@ class CatCanvasView(context: Context) : View(context) {
                 BodyBuild.CLASSIC -> radius * 0.48f
                 BodyBuild.CHONKY -> radius * 0.50f
             }
-            val bodyCy = cy + radius * 0.34f - breath * 0.5f
+            val bodyCy = effectiveCy + radius * 0.34f - breath * 0.5f
 
             paint.style = Paint.Style.FILL
             if (t.rarity == Rarity.PRISMATIC) {
-                paint.shader = LinearGradient(
+                paint.shader = getPrismaticShader(
+                    t.rawSeed xor 0x11L,
                     cx - bodyW, bodyCy - bodyH, cx + bodyW, bodyCy + bodyH,
-                    intArrayOf(pal.primaryArgb, pal.auraArgb, pal.accentArgb),
-                    null, Shader.TileMode.CLAMP
+                    intArrayOf(pal.primaryArgb, pal.auraArgb, pal.accentArgb)
                 )
             } else {
                 paint.shader = null
@@ -167,21 +245,22 @@ class CatCanvasView(context: Context) : View(context) {
             } else {
                 pal.primaryArgb
             }
-            canvas.drawCircle(cx - bodyW * 0.42f, cy + radius * 0.72f, radius * 0.14f, paint)
-            canvas.drawCircle(cx + bodyW * 0.42f, cy + radius * 0.72f, radius * 0.14f, paint)
+            canvas.drawCircle(cx - bodyW * 0.42f, effectiveCy + radius * 0.72f, radius * 0.14f, paint)
+            canvas.drawCircle(cx + bodyW * 0.42f, effectiveCy + radius * 0.72f, radius * 0.14f, paint)
 
             // Head
             val headR = radius * 0.52f
-            val headCy = cy - radius * 0.16f - breath
+            val headCy = effectiveCy - radius * 0.16f - breath
 
             // Ears
             drawEars(canvas, t.earShape, pal.primaryArgb, pal.secondaryArgb, pal.noseArgb, t.pattern, cx, headCy, headR, paint, path)
 
             // Head base
             if (t.rarity == Rarity.PRISMATIC) {
-                paint.shader = LinearGradient(
+                paint.shader = getPrismaticShader(
+                    t.rawSeed xor 0x22L,
                     cx - headR, headCy - headR, cx + headR, headCy + headR,
-                    intArrayOf(pal.primaryArgb, pal.auraArgb), null, Shader.TileMode.CLAMP
+                    intArrayOf(pal.primaryArgb, pal.auraArgb)
                 )
             } else {
                 paint.shader = null
@@ -194,8 +273,11 @@ class CatCanvasView(context: Context) : View(context) {
             // Head pattern accents
             drawHeadPattern(canvas, t, cx, headCy, headR, paint, strokePaint, path, rect)
 
-            // Eyes
-            drawEyes(canvas, t.eyeStyle, pal.eyeArgb, cx, headCy, headR, isBlinking, timeSec, paint, strokePaint, path)
+            // Eyes (happy curved eyes during pet bounce!)
+            drawEyes(
+                canvas, t.eyeStyle, pal.eyeArgb, cx, headCy, headR,
+                isBlinking || petBounce01 > 0f, timeSec, paint, strokePaint, path, scratchRect
+            )
 
             // Nose & cozy mouth
             paint.style = Paint.Style.FILL
@@ -217,7 +299,7 @@ class CatCanvasView(context: Context) : View(context) {
             canvas.drawPath(path, strokePaint)
 
             // Blush cheeks
-            paint.color = UiTheme.withAlpha(pal.noseArgb, 90)
+            paint.color = UiTheme.withAlpha(pal.noseArgb, if (petBounce01 > 0f) 150 else 90)
             canvas.drawCircle(cx - headR * 0.56f, headCy + headR * 0.24f, headR * 0.13f, paint)
             canvas.drawCircle(cx + headR * 0.56f, headCy + headR * 0.24f, headR * 0.13f, paint)
 
@@ -235,19 +317,20 @@ class CatCanvasView(context: Context) : View(context) {
                 )
             }
 
-            // Optional floating purr / sparkle particles
-            if (showPurrParticles) {
+            // Floating purr / sparkle particles (or heart burst when petted)
+            if (showPurrParticles || petBounce01 > 0f) {
                 paint.style = Paint.Style.FILL
-                for (i in 0 until 3) {
-                    val cycle = ((timeSec * 0.55f + i * 0.33f) % 1f)
-                    val px = cx + sin(cycle * 2f * PI.toFloat() + i * 2f) * radius * 0.55f
-                    val py = cy - radius * 0.65f - cycle * radius * 0.58f
-                    val alpha = ((1f - cycle) * 180f).toInt().coerceIn(0, 200)
+                val count = if (petBounce01 > 0f) 4 else 3
+                for (i in 0 until count) {
+                    val cycle = if (petBounce01 > 0f) petBounce01 else ((timeSec * 0.55f + i * 0.33f) % 1f)
+                    val px = cx + sin(cycle * 2f * PI.toFloat() + i * 1.7f) * radius * (if (petBounce01 > 0f) 0.72f else 0.55f)
+                    val py = effectiveCy - radius * 0.65f - cycle * radius * 0.68f - i * radius * 0.06f
+                    val alpha = ((1f - cycle) * 210f).toInt().coerceIn(0, 220)
                     paint.color = UiTheme.withAlpha(
-                        if (t.rarity.isHighTier) pal.auraArgb else pal.noseArgb,
+                        if (petBounce01 > 0f) 0xFFF472B6.toInt() else if (t.rarity.isHighTier) pal.auraArgb else pal.noseArgb,
                         alpha
                     )
-                    val ps = radius * (0.055f + 0.025f * (1f - cycle))
+                    val ps = radius * (0.06f + 0.03f * (1f - cycle))
                     canvas.drawCircle(px, py, ps, paint)
                 }
             }
@@ -410,12 +493,10 @@ class CatCanvasView(context: Context) : View(context) {
                     canvas.drawOval(rect, paint)
                 }
                 CoatPattern.COSMIC -> {
-                    val rng = SplitMix64(t.rawSeed xor 0xC051C5EEDL)
+                    val offsets = getCosmicOffsets(t.rawSeed)
                     for (i in 0 until 7) {
-                        val angle = rng.nextInt(360) * (PI / 180.0)
-                        val dist = rng.nextIntRange(18, 65) / 100.0
-                        val sx = cx + (cos(angle) * bw * dist).toFloat()
-                        val sy = bodyCy + (sin(angle) * bh * dist).toFloat()
+                        val sx = cx + offsets[i * 2] * bw
+                        val sy = bodyCy + offsets[i * 2 + 1] * bh
                         paint.color = if (i % 2 == 0) 0xDDFFFFFF.toInt() else UiTheme.withAlpha(pal.accentArgb, 210)
                         canvas.drawCircle(sx, sy, (bw * 0.08f).coerceAtLeast(1.5f), paint)
                     }
@@ -487,7 +568,8 @@ class CatCanvasView(context: Context) : View(context) {
             timeSec: Float,
             paint: Paint,
             strokePaint: Paint,
-            path: Path
+            path: Path,
+            scratchRect: RectF
         ) {
             val eyeY = headCy - headR * 0.02f
             val offsetX = headR * 0.40f
@@ -513,8 +595,8 @@ class CatCanvasView(context: Context) : View(context) {
                 when (style) {
                     EyeStyle.ROUND -> canvas.drawCircle(ex, eyeY, eyeR * 1.05f, paint)
                     EyeStyle.ALMOND -> {
-                        val rect = RectF(ex - eyeR * 1.12f, eyeY - eyeR * 0.85f, ex + eyeR * 1.12f, eyeY + eyeR * 0.85f)
-                        canvas.drawOval(rect, paint)
+                        scratchRect.set(ex - eyeR * 1.12f, eyeY - eyeR * 0.85f, ex + eyeR * 1.12f, eyeY + eyeR * 0.85f)
+                        canvas.drawOval(scratchRect, paint)
                     }
                     EyeStyle.STARRY -> {
                         canvas.drawCircle(ex, eyeY, eyeR * 1.15f, paint)

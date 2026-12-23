@@ -3,6 +3,8 @@ package com.smolkat.seedpaw
 import android.app.Activity
 import android.os.Build
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.view.Gravity
 import android.view.View
 import android.view.WindowInsets
@@ -10,7 +12,6 @@ import android.view.WindowInsetsController
 import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.TextView
-import android.widget.Toast
 import com.smolkat.seedpaw.core.GameMath
 import com.smolkat.seedpaw.core.GameSnapshot
 import com.smolkat.seedpaw.data.GameController
@@ -37,12 +38,12 @@ class MainActivity : Activity() {
     private lateinit var headerBar: LinearLayout
     private lateinit var tabContainer: FrameLayout
     private lateinit var navBar: LinearLayout
+    private lateinit var bannerPill: TextView
 
     private lateinit var coinsText: TextView
     private lateinit var shardsText: TextView
     private lateinit var yieldText: TextView
-    private lateinit var sandboxBtn: TextView
-    private lateinit var themeBtn: TextView
+    private lateinit var menuBtn: TextView
     private val navItems = mutableMapOf<Tab, TextView>()
 
     private lateinit var habitatTab: HabitatTab
@@ -52,6 +53,12 @@ class MainActivity : Activity() {
 
     private var activeTab = Tab.HABITAT
     private var lastAppliedTheme = ""
+    private val bannerHandler = Handler(Looper.getMainLooper())
+    private val hideBannerRunnable = Runnable {
+        bannerPill.animate().alpha(0f).setDuration(180).withEndAction {
+            bannerPill.visibility = View.GONE
+        }.start()
+    }
 
     private val stateListener: (GameSnapshot) -> Unit = { snap ->
         runOnUiThread { render(snap) }
@@ -59,15 +66,18 @@ class MainActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        controller = GameController(this)
-        controller.attachToast { msg, celebratory ->
-            runOnUiThread {
-                Toast.makeText(this, msg, Toast.LENGTH_SHORT).show()
-                if (celebratory) UiTheme.celebrateHaptic(rootFrame)
-            }
+        savedInstanceState?.getString("active_tab")?.let { name ->
+            activeTab = runCatching { Tab.valueOf(name) }.getOrDefault(Tab.HABITAT)
         }
 
-        habitatTab = HabitatTab(this, controller)
+        controller = GameController(this)
+        controller.attachToast { msg, celebratory ->
+            runOnUiThread { showBanner(msg, celebratory) }
+        }
+
+        habitatTab = HabitatTab(this, controller) { msg, celebratory ->
+            showBanner(msg, celebratory)
+        }
         scoutFuseTab = ScoutFuseTab(this, controller)
         marketTab = MarketTab(this, controller)
         catdexTab = CatdexTab(this)
@@ -84,8 +94,13 @@ class MainActivity : Activity() {
             setPadding(h, v, h, v)
         }
         val walletCol = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        val appTitle = UiTheme.label(this, "SeedPaw", 16f, 0xFFF5F3FF.toInt(), bold = true)
-        appTitle.tag = "title"
+        val appTitle = UiTheme.label(this, "SeedPaw", 16f, 0xFFF5F3FF.toInt(), bold = true).apply {
+            tag = "title"
+            setOnLongClickListener {
+                SandboxDrawer.show(this@MainActivity, controller, currentPalette())
+                true
+            }
+        }
         val curRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
         coinsText = UiTheme.label(this, "0c", 13.5f, 0xFFFBBF24.toInt(), bold = true, tabular = true)
         shardsText = UiTheme.label(this, "  •  0s", 12.5f, 0xFF34D399.toInt(), bold = true, tabular = true)
@@ -97,30 +112,19 @@ class MainActivity : Activity() {
         walletCol.addView(curRow)
         headerBar.addView(walletCol, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
 
-        sandboxBtn = TextView(this).apply {
-            text = "LAB"
-            setTextSize(11f)
+        // >= 48dp accessible settings/tools button (houses Theme, Seed Inspector & Economy Lab)
+        val btnSize = UiTheme.dp(this, 48f)
+        menuBtn = TextView(this).apply {
+            text = "⚙"
+            setTextSize(18f)
             gravity = Gravity.CENTER
-            val h = UiTheme.dp(this@MainActivity, 10f)
-            val v = UiTheme.dp(this@MainActivity, 6f)
-            setPadding(h, v, h, v)
-            setOnClickListener {
-                SandboxDrawer.show(this@MainActivity, controller, currentPalette())
-            }
-        }
-        themeBtn = TextView(this).apply {
-            text = "◐"
-            setTextSize(15f)
-            gravity = Gravity.CENTER
-            val h = UiTheme.dp(this@MainActivity, 10f)
-            val v = UiTheme.dp(this@MainActivity, 4f)
-            setPadding(h, v, h, v)
+            minWidth = btnSize
+            minHeight = btnSize
             setOnClickListener {
                 Dialogs.showThemePicker(this@MainActivity, controller, currentPalette())
             }
         }
-        headerBar.addView(sandboxBtn, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { rightMargin = UiTheme.dp(this@MainActivity, 6f) })
-        headerBar.addView(themeBtn)
+        headerBar.addView(menuBtn, LinearLayout.LayoutParams(btnSize, btnSize))
         mainCol.addView(headerBar)
 
         // Tab content frame
@@ -145,7 +149,7 @@ class MainActivity : Activity() {
                 gravity = Gravity.CENTER
                 maxLines = 1
                 setTextSize(12f)
-                val v = UiTheme.dp(this@MainActivity, 10f)
+                val v = UiTheme.dp(this@MainActivity, 12f)
                 setPadding(0, v, 0, v)
                 setOnClickListener {
                     activeTab = tab
@@ -161,8 +165,40 @@ class MainActivity : Activity() {
         mainCol.addView(navBar)
 
         rootFrame.addView(mainCol, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
+
+        // Sleek in-app floating notification pill above navBar (replaces rate-limited system Toasts)
+        bannerPill = UiTheme.label(this, "", 12.5f, 0xFFF5F3FF.toInt(), bold = true).apply {
+            gravity = Gravity.CENTER
+            visibility = View.GONE
+            val h = UiTheme.dp(this@MainActivity, 16f)
+            val v = UiTheme.dp(this@MainActivity, 10f)
+            setPadding(h, v, h, v)
+            elevation = UiTheme.dp(this@MainActivity, 6f).toFloat()
+            setOnClickListener {
+                bannerHandler.removeCallbacks(hideBannerRunnable)
+                hideBannerRunnable.run()
+            }
+        }
+        rootFrame.addView(
+            bannerPill,
+            FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.WRAP_CONTENT,
+                FrameLayout.LayoutParams.WRAP_CONTENT,
+                Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL
+            ).apply {
+                bottomMargin = UiTheme.dp(this@MainActivity, 76f)
+                leftMargin = UiTheme.dp(this@MainActivity, 20f)
+                rightMargin = UiTheme.dp(this@MainActivity, 20f)
+            }
+        )
+
         setupInsets()
         setContentView(rootFrame)
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        outState.putString("active_tab", activeTab.name)
     }
 
     override fun onStart() {
@@ -175,6 +211,30 @@ class MainActivity : Activity() {
         controller.onStop()
         controller.removeListener(stateListener)
         super.onStop()
+    }
+
+    override fun onDestroy() {
+        bannerHandler.removeCallbacks(hideBannerRunnable)
+        controller.shutdown()
+        super.onDestroy()
+    }
+
+    private fun showBanner(msg: String, celebratory: Boolean) {
+        val p = currentPalette()
+        bannerPill.text = msg
+        bannerPill.setTextColor(if (celebratory) 0xFF0A1412.toInt() else p.textPrimary)
+        bannerPill.background = UiTheme.roundedBg(
+            fillColor = if (celebratory) p.positive else p.surfaceHigh,
+            radiusPx = UiTheme.dp(this, 999f).toFloat(),
+            strokeColor = if (celebratory) p.positive else p.accent,
+            strokeWidthPx = UiTheme.dp(this, 1f).coerceAtLeast(1)
+        )
+        bannerPill.alpha = 0f
+        bannerPill.visibility = View.VISIBLE
+        bannerPill.animate().alpha(1f).setDuration(140).start()
+        if (celebratory) UiTheme.celebrateHaptic(rootFrame)
+        bannerHandler.removeCallbacks(hideBannerRunnable)
+        bannerHandler.postDelayed(hideBannerRunnable, 2_500L)
     }
 
     private fun currentPalette(): Palette = UiTheme.resolve(this, controller.snapshot.themeMode)
@@ -224,15 +284,9 @@ class MainActivity : Activity() {
         yieldText.setTextColor(p.textSecondary)
         (headerBar.findViewWithTag<TextView>("title"))?.setTextColor(p.textPrimary)
 
-        sandboxBtn.setTextColor(p.accent)
-        sandboxBtn.background = UiTheme.rippleBg(
-            p.accentSoft, UiTheme.dp(this, 10f).toFloat(),
-            strokeColor = UiTheme.withAlpha(p.accent, 140),
-            strokeWidthPx = UiTheme.dp(this, 1f).coerceAtLeast(1)
-        )
-        themeBtn.setTextColor(p.textPrimary)
-        themeBtn.background = UiTheme.rippleBg(
-            p.surfaceHigh, UiTheme.dp(this, 10f).toFloat(),
+        menuBtn.setTextColor(p.textPrimary)
+        menuBtn.background = UiTheme.rippleBg(
+            p.surfaceHigh, UiTheme.dp(this, 14f).toFloat(),
             strokeColor = p.stroke,
             strokeWidthPx = UiTheme.dp(this, 1f).coerceAtLeast(1)
         )
@@ -255,7 +309,11 @@ class MainActivity : Activity() {
     }
 
     private fun setupInsets() {
-        rootFrame.setOnApplyWindowInsetsListener { v, insets ->
+        val hHead = UiTheme.dp(this, 14f)
+        val vHead = UiTheme.dp(this, 10f)
+        val hNav = UiTheme.dp(this, 10f)
+        val vNav = UiTheme.dp(this, 8f)
+        rootFrame.setOnApplyWindowInsetsListener { _, insets ->
             val top: Int
             val bottom: Int
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
@@ -268,7 +326,9 @@ class MainActivity : Activity() {
                 @Suppress("DEPRECATION")
                 bottom = insets.systemWindowInsetBottom
             }
-            v.setPadding(0, top, 0, bottom)
+            headerBar.setPadding(hHead, vHead + top, hHead, vHead)
+            navBar.setPadding(hNav, vNav, hNav, vNav + bottom)
+            (bannerPill.layoutParams as? FrameLayout.LayoutParams)?.bottomMargin = UiTheme.dp(this, 76f) + bottom
             insets
         }
     }

@@ -8,21 +8,38 @@ import android.graphics.Path
 import android.graphics.RectF
 import android.graphics.Shader
 import android.os.SystemClock
+import android.view.HapticFeedbackConstants
+import android.view.MotionEvent
 import android.view.View
+import android.view.ViewConfiguration
 import com.smolkat.seedpaw.core.CatEntity
 import com.smolkat.seedpaw.core.FoodTier
 import com.smolkat.seedpaw.core.ToyItem
+import kotlin.math.abs
+import kotlin.math.hypot
 import kotlin.math.sin
 
 /**
- * Cozy procedural habitat diorama rendered at 60fps on Canvas.
- * Displays active food bowl, owned furniture toys, and up to 3 animated cats.
+ * Interactive cozy procedural habitat diorama rendered at 60fps when visible.
+ * Displays active food bowl, owned furniture toys, and up to 6 animated habitat cats.
+ * Supports tapping cats to pet them (bounce + heart burst) and tapping the bowl.
  */
 class HabitatCanvasView(context: Context) : View(context) {
     var palette: Palette = UiTheme.resolve(context, com.smolkat.seedpaw.core.ThemeMode.DARK)
+        set(value) {
+            if (field != value) {
+                field = value
+                cachedWallGrad = null
+                invalidate()
+            }
+        }
     var visitingCats: List<CatEntity> = emptyList()
     var activeFood: FoodTier? = null
     var ownedToys: Set<ToyItem> = emptySet()
+
+    var onCatPetted: ((CatEntity) -> Unit)? = null
+    var onCatDoubleTapped: ((CatEntity) -> Unit)? = null
+    var onBowlTapped: (() -> Unit)? = null
 
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val strokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -31,18 +48,45 @@ class HabitatCanvasView(context: Context) : View(context) {
     }
     private val path = Path()
     private val rect = RectF()
+    private val scratchRect = RectF()
+    private val tmpRect = RectF()
+    private val borderRect = RectF()
+
+    private var cachedWallGrad: LinearGradient? = null
+    private var cachedGradW = 0f
+    private var cachedGradH = 0f
+
+    private data class CatHitbox(val cat: CatEntity, val cx: Float, val cy: Float, val r: Float)
+    private val catHitboxes = ArrayList<CatHitbox>(6)
+    private val bowlHitRect = RectF()
+
+    private var downX = 0f
+    private var downY = 0f
+    private val touchSlop = ViewConfiguration.get(context).scaledTouchSlop.toFloat()
+
+    private var petCatId: Long = -1L
+    private var petStartMs: Long = 0L
+    private var lastTappedCatId: Long = -1L
+    private var lastTapMs: Long = 0L
 
     private val frameTicker = object : Runnable {
         override fun run() {
-            if (!isAttachedToWindow) return
+            if (!isAttachedToWindow || !isShown) return
             invalidate()
             postOnAnimation(this)
         }
     }
 
+    private fun syncTicker() {
+        removeCallbacks(frameTicker)
+        if (isAttachedToWindow && isShown) {
+            postOnAnimation(frameTicker)
+        }
+    }
+
     override fun onAttachedToWindow() {
         super.onAttachedToWindow()
-        postOnAnimation(frameTicker)
+        syncTicker()
     }
 
     override fun onDetachedFromWindow() {
@@ -50,12 +94,63 @@ class HabitatCanvasView(context: Context) : View(context) {
         super.onDetachedFromWindow()
     }
 
+    override fun onVisibilityChanged(changedView: View, visibility: Int) {
+        super.onVisibilityChanged(changedView, visibility)
+        syncTicker()
+    }
+
+    override fun onWindowVisibilityChanged(visibility: Int) {
+        super.onWindowVisibilityChanged(visibility)
+        syncTicker()
+    }
+
+    override fun onTouchEvent(event: MotionEvent): Boolean {
+        when (event.actionMasked) {
+            MotionEvent.ACTION_DOWN -> {
+                downX = event.x
+                downY = event.y
+                return true
+            }
+            MotionEvent.ACTION_UP -> {
+                if (abs(event.x - downX) <= touchSlop && abs(event.y - downY) <= touchSlop) {
+                    // Check cats top-most (last drawn) first
+                    for (i in catHitboxes.indices.reversed()) {
+                        val hb = catHitboxes[i]
+                        if (hypot(event.x - hb.cx, event.y - hb.cy) <= hb.r * 1.25f) {
+                            val now = SystemClock.uptimeMillis()
+                            petCatId = hb.cat.id
+                            petStartMs = now
+                            performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                            if (lastTappedCatId == hb.cat.id && (now - lastTapMs) < 1_400L) {
+                                lastTappedCatId = -1L
+                                onCatDoubleTapped?.invoke(hb.cat)
+                            } else {
+                                lastTappedCatId = hb.cat.id
+                                lastTapMs = now
+                                onCatPetted?.invoke(hb.cat)
+                            }
+                            invalidate()
+                            return true
+                        }
+                    }
+                    if (bowlHitRect.contains(event.x, event.y)) {
+                        performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                        onBowlTapped?.invoke()
+                        return true
+                    }
+                }
+            }
+        }
+        return super.onTouchEvent(event)
+    }
+
     override fun onDraw(canvas: Canvas) {
         super.onDraw(canvas)
         val w = width.toFloat()
         val h = height.toFloat()
         if (w <= 8f || h <= 8f) return
-        val timeSec = (SystemClock.uptimeMillis() % 100_000L) / 1000f
+        val nowMs = SystemClock.uptimeMillis()
+        val timeSec = (nowMs % 100_000L) / 1000f
         val p = palette
 
         // Rounded clip
@@ -66,13 +161,18 @@ class HabitatCanvasView(context: Context) : View(context) {
         canvas.save()
         canvas.clipPath(path)
 
-        // Wall background gradient
+        // Wall background gradient (cached across frames)
+        if (cachedWallGrad == null || cachedGradW != w || cachedGradH != h) {
+            cachedGradW = w
+            cachedGradH = h
+            cachedWallGrad = LinearGradient(
+                0f, 0f, 0f, h * 0.65f,
+                p.roomWall, UiTheme.withAlpha(p.surfaceHigh, 255),
+                Shader.TileMode.CLAMP
+            )
+        }
         paint.style = Paint.Style.FILL
-        paint.shader = LinearGradient(
-            0f, 0f, 0f, h * 0.65f,
-            p.roomWall, UiTheme.withAlpha(p.surfaceHigh, 255),
-            Shader.TileMode.CLAMP
-        )
+        paint.shader = cachedWallGrad
         canvas.drawRect(0f, 0f, w, h * 0.64f, paint)
         paint.shader = null
 
@@ -92,10 +192,8 @@ class HabitatCanvasView(context: Context) : View(context) {
         paint.color = if (p.isLight) 0xFFFFF7ED.toInt() else 0xFF1D2748.toInt()
         rect.set(winL, winT, winL + winW, winT + winH)
         canvas.drawRoundRect(rect, winW * 0.48f, winW * 0.48f, paint)
-        // Window glow orb (moon or sun)
         paint.color = if (p.isLight) 0xFFFDE68A.toInt() else 0xFFFEF3C7.toInt()
         canvas.drawCircle(winL + winW * 0.68f, winT + winH * 0.30f, winW * 0.14f, paint)
-        // Twinkling tiny stars in dark theme
         if (!p.isLight) {
             paint.color = UiTheme.withAlpha(0xFFFFFFFF.toInt(), (130 + 90 * sin(timeSec * 2.2f)).toInt())
             canvas.drawCircle(winL + winW * 0.30f, winT + winH * 0.34f, 3f, paint)
@@ -117,13 +215,16 @@ class HabitatCanvasView(context: Context) : View(context) {
             paint.color = 0xFF8B6F52.toInt()
             canvas.drawRect(w * 0.08f, h * 0.36f, w * 0.15f, h * 0.66f, paint)
             paint.color = 0xFFD6C0A8.toInt()
-            canvas.drawRoundRect(RectF(w * 0.04f, h * 0.33f, w * 0.19f, h * 0.39f), 8f, 8f, paint)
+            tmpRect.set(w * 0.04f, h * 0.33f, w * 0.19f, h * 0.39f)
+            canvas.drawRoundRect(tmpRect, 8f, 8f, paint)
         }
         if (ownedToys.contains(ToyItem.CARDBOARD_FORT)) {
             paint.color = 0xFFC29B6D.toInt()
-            canvas.drawRoundRect(RectF(w * 0.78f, h * 0.44f, w * 0.94f, h * 0.66f), 10f, 10f, paint)
+            tmpRect.set(w * 0.78f, h * 0.44f, w * 0.94f, h * 0.66f)
+            canvas.drawRoundRect(tmpRect, 10f, 10f, paint)
             paint.color = 0xFF3E2F23.toInt()
-            canvas.drawRoundRect(RectF(w * 0.82f, h * 0.53f, w * 0.90f, h * 0.66f), 14f, 14f, paint)
+            tmpRect.set(w * 0.82f, h * 0.53f, w * 0.90f, h * 0.66f)
+            canvas.drawRoundRect(tmpRect, 14f, 14f, paint)
         }
         if (ownedToys.contains(ToyItem.MOON_HAMMOCK)) {
             strokePaint.color = 0xFF818CF8.toInt()
@@ -135,22 +236,26 @@ class HabitatCanvasView(context: Context) : View(context) {
         }
         if (ownedToys.contains(ToyItem.STAR_FOUNTAIN)) {
             paint.color = 0xFF38BDF8.toInt()
-            canvas.drawOval(RectF(w * 0.18f, h * 0.58f, w * 0.30f, h * 0.66f), paint)
+            tmpRect.set(w * 0.18f, h * 0.58f, w * 0.30f, h * 0.66f)
+            canvas.drawOval(tmpRect, paint)
             val ripple = (timeSec * 2f) % 1f
             strokePaint.color = UiTheme.withAlpha(0xFFFFFFFF.toInt(), ((1f - ripple) * 160).toInt())
             strokePaint.strokeWidth = 2f
             canvas.drawCircle(w * 0.24f, h * 0.61f, 6f + ripple * 16f, strokePaint)
         }
 
-        // Food Bowl at bottom center-right
+        // Food Bowl at bottom center
         val bowlX = w * 0.50f
         val bowlY = h * 0.83f
-        val bowlW = w * 0.14f
+        val bowlW = w * 0.15f
         paint.color = p.surface
-        canvas.drawOval(RectF(bowlX - bowlW / 2f, bowlY - 12f, bowlX + bowlW / 2f, bowlY + 18f), paint)
+        tmpRect.set(bowlX - bowlW / 2f, bowlY - 12f, bowlX + bowlW / 2f, bowlY + 18f)
+        canvas.drawOval(tmpRect, paint)
+        bowlHitRect.set(bowlX - bowlW * 0.85f, bowlY - 26f, bowlX + bowlW * 0.85f, bowlY + 28f)
         activeFood?.let { food ->
             paint.color = food.colorArgb
-            canvas.drawOval(RectF(bowlX - bowlW * 0.38f, bowlY - 8f, bowlX + bowlW * 0.38f, bowlY + 8f), paint)
+            tmpRect.set(bowlX - bowlW * 0.38f, bowlY - 8f, bowlX + bowlW * 0.38f, bowlY + 8f)
+            canvas.drawOval(tmpRect, paint)
         }
 
         // Yarn Ball toy
@@ -160,45 +265,82 @@ class HabitatCanvasView(context: Context) : View(context) {
             canvas.drawCircle(w * 0.14f + roll, h * 0.82f, h * 0.055f, paint)
         }
 
-        // Up to 3 animated cats
-        val showCats = visitingCats.filter { !it.isListed }.take(3)
+        // Scale visible diorama cats from 3 (starter) up to 6 as toys are unlocked!
+        val visibleLimit = (3 + (ownedToys.size - 1).coerceAtLeast(0)).coerceIn(3, 6)
+        val showCats = visitingCats.filter { !it.isListed && !it.isSandbox && it.inHabitat }.take(visibleLimit)
         val slots = when (showCats.size) {
+            0 -> emptyList()
             1 -> listOf(Triple(0.50f, 0.58f, 0.24f))
             2 -> listOf(Triple(0.32f, 0.58f, 0.22f), Triple(0.68f, 0.58f, 0.22f))
-            else -> listOf(
+            3 -> listOf(
                 Triple(0.24f, 0.60f, 0.20f),
                 Triple(0.50f, 0.52f, 0.22f),
                 Triple(0.76f, 0.60f, 0.20f)
             )
+            4 -> listOf(
+                Triple(0.22f, 0.60f, 0.19f),
+                Triple(0.42f, 0.50f, 0.20f),
+                Triple(0.62f, 0.56f, 0.19f),
+                Triple(0.82f, 0.62f, 0.18f)
+            )
+            5 -> listOf(
+                Triple(0.14f, 0.30f, 0.15f),
+                Triple(0.26f, 0.62f, 0.18f),
+                Triple(0.50f, 0.52f, 0.20f),
+                Triple(0.70f, 0.60f, 0.18f),
+                Triple(0.85f, 0.42f, 0.16f)
+            )
+            else -> listOf(
+                Triple(0.13f, 0.28f, 0.15f),
+                Triple(0.83f, 0.24f, 0.15f),
+                Triple(0.24f, 0.62f, 0.18f),
+                Triple(0.47f, 0.52f, 0.19f),
+                Triple(0.68f, 0.60f, 0.18f),
+                Triple(0.86f, 0.58f, 0.16f)
+            )
         }
+
+        catHitboxes.clear()
+        val unit = minOf(w, h)
         showCats.forEachIndexed { idx, cat ->
             val (fx, fy, fr) = slots[idx]
+            val cx = w * fx
+            val cy = h * fy
+            val rad = unit * fr
+            val elapsedPet = if (petCatId == cat.id) (nowMs - petStartMs) else -1L
+            val pet01 = if (elapsedPet in 0L..520L) elapsedPet / 520f else 0f
+            catHitboxes.add(CatHitbox(cat, cx, cy, rad))
             CatCanvasView.drawCat(
                 canvas = canvas,
                 t = cat.traits,
-                cx = w * fx,
-                cy = h * fy,
-                radius = minOf(w, h) * fr,
+                cx = cx,
+                cy = cy,
+                radius = rad,
                 timeSec = timeSec + idx * 1.37f,
                 showAura = true,
                 showPurrParticles = true,
                 paint = paint,
                 strokePaint = strokePaint,
                 path = path,
-                rect = rect
+                rect = rect,
+                scratchRect = scratchRect,
+                petBounce01 = pet01
             )
         }
 
-        // Floating ambient coin mote
-        val moteCycle = (timeSec * 0.35f) % 1f
-        paint.color = UiTheme.withAlpha(p.coin, ((1f - moteCycle) * 180).toInt())
-        canvas.drawCircle(w * 0.50f + sin(moteCycle * 6.28f) * 18f, h * (0.45f - moteCycle * 0.22f), 5f, paint)
+        // Floating ambient coin mote (only if at least 1 active cat)
+        if (showCats.isNotEmpty()) {
+            val moteCycle = (timeSec * 0.35f) % 1f
+            paint.color = UiTheme.withAlpha(p.coin, ((1f - moteCycle) * 180).toInt())
+            canvas.drawCircle(w * 0.50f + sin(moteCycle * 6.28f) * 18f, h * (0.45f - moteCycle * 0.22f), 5f, paint)
+        }
 
         canvas.restore()
 
         // Outer hairline border
         strokePaint.color = p.stroke
         strokePaint.strokeWidth = UiTheme.dp(context, 1f).coerceAtLeast(1).toFloat()
-        canvas.drawRoundRect(RectF(0.5f, 0.5f, w - 0.5f, h - 0.5f), cr, cr, strokePaint)
+        borderRect.set(0.5f, 0.5f, w - 0.5f, h - 0.5f)
+        canvas.drawRoundRect(borderRect, cr, cr, strokePaint)
     }
 }

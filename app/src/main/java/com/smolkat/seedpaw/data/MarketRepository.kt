@@ -4,6 +4,7 @@ import com.smolkat.seedpaw.core.CatEntity
 import com.smolkat.seedpaw.core.CoatPattern
 import com.smolkat.seedpaw.core.CommodityType
 import com.smolkat.seedpaw.core.MarketFillResult
+import com.smolkat.seedpaw.core.MarketTickSummary
 import com.smolkat.seedpaw.core.OrderSide
 import com.smolkat.seedpaw.core.Rarity
 
@@ -39,7 +40,7 @@ interface MarketRepository {
 
     fun fulfillBountyWithCat(bountyId: Long, catEntityId: Long): Result<Long>
 
-    fun advanceMarketTicks(tickCount: Int, shockMultiplierBps: Long = 10_000L): Result<Int>
+    fun advanceMarketTicks(tickCount: Int, shockMultiplierBps: Long = 10_000L): Result<MarketTickSummary>
 }
 
 class SimulatedMarketRepository(
@@ -78,6 +79,6 @@ class SimulatedMarketRepository(
     override fun fulfillBountyWithCat(bountyId: Long, catEntityId: Long): Result<Long> =
         db.fulfillBountyWithCat(bountyId, catEntityId)
 
-    override fun advanceMarketTicks(tickCount: Int, shockMultiplierBps: Long): Result<Int> =
+    override fun advanceMarketTicks(tickCount: Int, shockMultiplierBps: Long): Result<MarketTickSummary> =
         db.advanceMarketTicks(tickCount, shockMultiplierBps)
 }

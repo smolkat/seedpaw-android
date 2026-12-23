@@ -14,6 +14,16 @@ object GameMath {
     const val MAX_OFFLINE_SECONDS = 86_400L    // 24 hours max delta tick
     const val HABITAT_BASE_VISITORS_PER_HR = 3L
     const val CATDEX_YIELD_BPS_PER_STAMP = 150L // +1.5% permanent yield per unique stamp
+    const val BASE_HABITAT_SLOTS = 4
+    const val MAX_EXTRA_HABITAT_SLOTS = 6
+
+    fun habitatCapacity(ownedToysCount: Int, extraSlots: Int): Int =
+        BASE_HABITAT_SLOTS + ownedToysCount + extraSlots.coerceIn(0, MAX_EXTRA_HABITAT_SLOTS)
+
+    fun habitatSlotUpgradeCost(currentExtraSlots: Int): Long {
+        val next = (currentExtraSlots + 1).toLong()
+        return 450L * next * next
+    }
 
     /** Calculates market tax in Coins burned using effective fee bps. */
     fun calculateMarketTax(grossCoins: Long, marketSavvyCount: Int): Long {
@@ -71,7 +81,7 @@ object GameMath {
         catdexStampCount: Int,
         includeOfflineBonus: Boolean
     ): Long {
-        val activeCats = cats.filter { !it.isListed }
+        val activeCats = cats.filter { !it.isListed && !it.isSandbox && it.inHabitat }
         if (activeCats.isEmpty()) return 0L
         var baseSum = 0L
         var zenCount = 0
@@ -135,14 +145,15 @@ object GameMath {
         val fedBonus = if (foodActiveMin > 0L) (yieldPerMin * foodActiveMin * 25L) / 100L else 0L
         val baseCoins = (yieldPerMin * minutes) + fedBonus
 
-        val charmingCount = cats.count { !it.isListed && it.traits.perk == PassivePerk.CHARMING }
-        val foragerCount = cats.count { !it.isListed && it.traits.perk == PassivePerk.FORAGER }
+        val activeCats = cats.filter { !it.isListed && !it.isSandbox && it.inHabitat }
+        val charmingCount = activeCats.count { it.traits.perk == PassivePerk.CHARMING }
+        val foragerCount = activeCats.count { it.traits.perk == PassivePerk.FORAGER }
         val visitorRateMult = 100L + (charmingCount.toLong() * 8L).coerceAtMost(40L)
         val visitors = (((minutes * (HABITAT_BASE_VISITORS_PER_HR + appeal / 15L) * visitorRateMult) / 6_000L))
             .coerceIn(0L, 48L).toInt()
 
         val rng = SplitMix64(entropySeed xor cappedSec)
-        val shardChanceBps = (400 + (activeFood?.rarityLuckBps ?: 0) / 2 + cats.count { it.traits.rarity.isHighTier } * 150)
+        val shardChanceBps = (400 + (activeFood?.rarityLuckBps ?: 0) / 2 + activeCats.count { it.traits.rarity.isHighTier } * 150)
             .coerceAtMost(3500)
         val baitChanceBps = (500 + foragerCount * 500).coerceAtMost(4000)
 

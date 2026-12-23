@@ -1,31 +1,39 @@
 package com.smolkat.seedpaw.ui
 
-import android.app.AlertDialog
 import android.content.Context
 import android.view.Gravity
 import android.widget.LinearLayout
-import android.widget.ScrollView
 import com.smolkat.seedpaw.core.GameMath
+import com.smolkat.seedpaw.core.GameSnapshot
+import com.smolkat.seedpaw.core.LedgerEntry
 import com.smolkat.seedpaw.data.GameController
 
 /**
  * Toggleable "Economy Sandbox" Developer Debug Drawer:
- * - Inspect raw seed breakdown (CRC-16 validator)
+ * - Lazy-loads full ledger audit & faucet/sink telemetry off the UI thread
+ * - Inspect raw seed breakdown (CRC-16 validator + Sandbox Clone import)
  * - Fast-forward simulated market ticks (+1h / +24h)
  * - Inject liquidity shocks (Bull Surge, Crash, +10k Coins)
- * - Live Faucet vs Sink inflation metrics & append-only Ledger mathematical audit
  */
 object SandboxDrawer {
     fun show(context: Context, controller: GameController, p: Palette) {
-        val snap = controller.snapshot
+        controller.loadSandboxAudit { snap, ledgerEntries ->
+            showWithAudit(context, controller, snap, ledgerEntries, p)
+        }
+    }
+
+    private fun showWithAudit(
+        context: Context,
+        controller: GameController,
+        snap: GameSnapshot,
+        ledgerEntries: List<LedgerEntry>,
+        p: Palette
+    ) {
         val m = snap.metrics
         val audit = snap.ledgerAudit
 
         val root = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
-            setBackgroundColor(p.surface)
-            val pad = UiTheme.dp(context, 18f)
-            setPadding(pad, pad, pad, pad)
         }
         root.addView(UiTheme.label(context, "ECONOMY SANDBOX", 17f, p.accent, bold = true))
         root.addView(UiTheme.label(context, "Solo Debug & Inflation Telemetry", 12f, p.textSecondary))
@@ -61,10 +69,7 @@ object SandboxDrawer {
         )
         root.addView(metricCard)
 
-        val dialog = AlertDialog.Builder(context)
-            .setView(ScrollView(context).apply { addView(root) })
-            .setNegativeButton("Close", null)
-            .create()
+        val dialog = UiTheme.themedDialog(context, p, root, closeText = "Close")
 
         // Fast-forward Market Simulation Controls
         root.addView(UiTheme.label(context, "MARKET TIME WARP", 10.5f, p.textSecondary, bold = true).apply { layoutParams = UiTheme.marginTop(context, 12f) })
@@ -108,8 +113,8 @@ object SandboxDrawer {
         }, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
         root.addView(grantRow)
 
-        // Seed Breakdown Inspector Shortcut
-        root.addView(UiTheme.pillButton(context, "Inspect Any CAT-V1 Seed", p.surfaceHigh, p.textPrimary, p.stroke, 11.5f) {
+        // Seed Breakdown Inspector Shortcut (Sandbox import enabled ONLY here in LAB)
+        root.addView(UiTheme.pillButton(context, "Inspect / Import Sandbox Clone", p.surfaceHigh, p.textPrimary, p.stroke, 11.5f) {
             val example = snap.cats.firstOrNull()?.canonicalSeed ?: "CAT-V1-8F3A91C044E2B719-3D4A"
             dialog.dismiss()
             Dialogs.showSeedInspector(context, example, controller, p, allowImport = true)
@@ -118,7 +123,7 @@ object SandboxDrawer {
         // Recent append-only Ledger log preview
         val ledgerCard = UiTheme.card(context, p, 12f, high = true).apply { layoutParams = UiTheme.marginTop(context, 12f) }
         ledgerCard.addView(UiTheme.label(context, "RECENT LEDGER ENTRIES", 10f, p.textSecondary, bold = true))
-        controller.recentLedger(6).forEach { e ->
+        ledgerEntries.forEach { e ->
             val r = LinearLayout(context).apply {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER_VERTICAL

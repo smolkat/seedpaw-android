@@ -20,14 +20,20 @@ class SparklineView(context: Context) : View(context) {
         }
     var lineColor: Int = 0xFF34D399.toInt()
         set(value) {
-            field = value
-            invalidate()
+            if (field != value) {
+                field = value
+                cachedShader = null
+                invalidate()
+            }
         }
     var gridColor: Int = 0x33FFFFFF
         set(value) {
             field = value
             invalidate()
         }
+
+    private var cachedShader: LinearGradient? = null
+    private var cachedShaderH = 0f
 
     private val linePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE
@@ -92,12 +98,16 @@ class SparklineView(context: Context) : View(context) {
         fillPath.lineTo(lastX, h - padY)
         fillPath.close()
 
-        fillPaint.shader = LinearGradient(
-            0f, padY, 0f, h - padY,
-            UiTheme.withAlpha(lineColor, 90),
-            UiTheme.withAlpha(lineColor, 5),
-            Shader.TileMode.CLAMP
-        )
+        if (cachedShader == null || cachedShaderH != h) {
+            cachedShaderH = h
+            cachedShader = LinearGradient(
+                0f, padY, 0f, h - padY,
+                UiTheme.withAlpha(lineColor, 90),
+                UiTheme.withAlpha(lineColor, 5),
+                Shader.TileMode.CLAMP
+            )
+        }
+        fillPaint.shader = cachedShader
         canvas.drawPath(fillPath, fillPaint)
         fillPaint.shader = null
 

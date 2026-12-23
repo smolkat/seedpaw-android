@@ -1,10 +1,12 @@
 package com.smolkat.seedpaw.ui
 
+import android.app.Dialog
 import android.content.Context
 import android.content.res.ColorStateList
 import android.content.res.Configuration
 import android.graphics.Color
 import android.graphics.Typeface
+import android.graphics.drawable.ColorDrawable
 import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.RippleDrawable
 import android.os.Build
@@ -14,7 +16,9 @@ import android.view.Gravity
 import android.view.HapticFeedbackConstants
 import android.view.MotionEvent
 import android.view.View
+import android.view.Window
 import android.widget.LinearLayout
+import android.widget.ScrollView
 import android.widget.TextView
 import com.smolkat.seedpaw.core.ThemeMode
 
@@ -268,4 +272,39 @@ object UiTheme {
             LinearLayout.LayoutParams.MATCH_PARENT,
             LinearLayout.LayoutParams.WRAP_CONTENT
         ).apply { topMargin = dp(context, dpVal) }
+
+    /** Creates a cohesive palette-matched modal dialog without mismatched Material chrome. */
+    fun themedDialog(
+        context: Context,
+        p: Palette,
+        contentView: View,
+        closeText: String = "Close"
+    ): Dialog = Dialog(context).apply {
+        requestWindowFeature(Window.FEATURE_NO_TITLE)
+        val wrapper = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            background = roundedBg(
+                fillColor = p.surface,
+                radiusPx = dp(context, 22f).toFloat(),
+                strokeColor = p.stroke,
+                strokeWidthPx = dp(context, 1f).coerceAtLeast(1)
+            )
+            val pad = dp(context, 16f)
+            setPadding(pad, pad, pad, pad)
+        }
+        val scroller = ScrollView(context).apply {
+            isVerticalScrollBarEnabled = false
+            addView(contentView)
+        }
+        wrapper.addView(scroller, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f))
+        wrapper.addView(
+            pillButton(context, closeText, p.surfaceHigh, p.textSecondary, p.stroke, 12.5f) {
+                dismiss()
+            }.apply { layoutParams = marginTop(context, 12f) }
+        )
+        setContentView(wrapper)
+        window?.setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
+        val maxW = (context.resources.displayMetrics.widthPixels * 0.92f).toInt()
+        window?.setLayout(maxW, LinearLayout.LayoutParams.WRAP_CONTENT)
+    }
 }

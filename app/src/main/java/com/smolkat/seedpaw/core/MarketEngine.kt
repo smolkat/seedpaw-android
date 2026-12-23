@@ -280,4 +280,115 @@ object MarketEngine {
             taxBurnedForPlayer = taxBurnedForPlayer
         )
     }
+
+    data class RestingOrderMatch(
+        val playerOrderId: Long,
+        val botOrderId: Long,
+        val commodity: CommodityType,
+        val playerSide: OrderSide,
+        val fillQty: Long,
+        val executionPrice: Long,
+        val playerLimitPrice: Long
+    )
+
+    data class RestingBountyMatch(
+        val bountyId: Long,
+        val listingId: Long,
+        val traits: CatTraits,
+        val listingPriceCoins: Long,
+        val bountyOfferCoins: Long,
+        val sellerArchetype: BotArchetype?
+    )
+
+    /**
+     * Crosses resting player commodity limit orders against open bot orders (price-time priority).
+     * Executes at the incoming bot order's price when it crosses the player's limit price,
+     * giving price improvement on BUY fills and >= limit on SELL fills.
+     */
+    fun matchRestingPlayerOrders(
+        playerOrders: List<CommodityOrder>,
+        botOrders: List<CommodityOrder>
+    ): List<RestingOrderMatch> {
+        val botRem = botOrders
+            .filter { !it.isPlayer && it.remaining > 0L && (it.status == OrderStatus.OPEN || it.status == OrderStatus.PARTIAL) }
+            .associate { it.id to it.remaining }
+            .toMutableMap()
+        val matches = mutableListOf<RestingOrderMatch>()
+
+        val sortedPlayer = playerOrders
+            .filter { it.isPlayer && it.remaining > 0L && (it.status == OrderStatus.OPEN || it.status == OrderStatus.PARTIAL) }
+            .sortedWith(compareBy<CommodityOrder> { it.createdAtTick }.thenBy { it.id })
+
+        for (pOrd in sortedPlayer) {
+            var rem = pOrd.remaining
+            val opposing = botOrders.filter {
+                !it.isPlayer &&
+                    it.commodity == pOrd.commodity &&
+                    it.side != pOrd.side &&
+                    (botRem[it.id] ?: 0L) > 0L &&
+                    if (pOrd.side == OrderSide.BUY) it.priceCoins <= pOrd.priceCoins else it.priceCoins >= pOrd.priceCoins
+            }.sortedWith(
+                if (pOrd.side == OrderSide.BUY) compareBy<CommodityOrder> { it.priceCoins }.thenBy { it.id }
+                else compareByDescending<CommodityOrder> { it.priceCoins }.thenBy { it.id }
+            )
+
+            for (bOrd in opposing) {
+                if (rem <= 0L) break
+                val avail = botRem[bOrd.id] ?: 0L
+                if (avail <= 0L) continue
+                val fill = minOf(rem, avail)
+                rem -= fill
+                botRem[bOrd.id] = avail - fill
+                matches.add(
+                    RestingOrderMatch(
+                        playerOrderId = pOrd.id,
+                        botOrderId = bOrd.id,
+                        commodity = pOrd.commodity,
+                        playerSide = pOrd.side,
+                        fillQty = fill,
+                        executionPrice = bOrd.priceCoins,
+                        playerLimitPrice = pOrd.priceCoins
+                    )
+                )
+            }
+        }
+        return matches
+    }
+
+    /**
+     * Crosses resting player trait bounties against available AI cat listings.
+     */
+    fun matchRestingPlayerBounties(
+        playerBounties: List<TraitBounty>,
+        botListings: List<CatListing>
+    ): List<RestingBountyMatch> {
+        val usedListings = mutableSetOf<Long>()
+        val matches = mutableListOf<RestingBountyMatch>()
+        val sortedBounties = playerBounties
+            .filter { it.isPlayer }
+            .sortedWith(compareByDescending<TraitBounty> { it.offerCoins }.thenBy { it.id })
+        val sortedListings = botListings
+            .filter { !it.isPlayer }
+            .sortedWith(compareBy<CatListing> { it.priceCoins }.thenBy { it.id })
+
+        for (bounty in sortedBounties) {
+            val hit = sortedListings.firstOrNull { lst ->
+                lst.id !in usedListings &&
+                    lst.priceCoins <= bounty.offerCoins &&
+                    matchesBounty(lst.traits, bounty)
+            } ?: continue
+            usedListings.add(hit.id)
+            matches.add(
+                RestingBountyMatch(
+                    bountyId = bounty.id,
+                    listingId = hit.id,
+                    traits = hit.traits,
+                    listingPriceCoins = hit.priceCoins,
+                    bountyOfferCoins = bounty.offerCoins,
+                    sellerArchetype = hit.archetype
+                )
+            )
+        }
+        return matches
+    }
 }

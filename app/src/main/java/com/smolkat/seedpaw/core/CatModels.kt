@@ -108,7 +108,14 @@ data class CatEntity(
     val nickname: String,
     val acquiredAtMillis: Long,
     val origin: String,
-    val isListed: Boolean = false
+    val isListed: Boolean = false,
+    val inHabitat: Boolean = true,
+    val isSandbox: Boolean = false
+)
+
+data class MintedCatOutcome(
+    val cat: CatEntity,
+    val isNewCatdex: Boolean
 )
 
 enum class CatOrigin(val label: String) {

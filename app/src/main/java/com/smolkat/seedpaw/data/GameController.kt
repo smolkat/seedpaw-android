@@ -10,27 +10,40 @@ import com.smolkat.seedpaw.core.FoodTier
 import com.smolkat.seedpaw.core.GameSnapshot
 import com.smolkat.seedpaw.core.LedgerEntry
 import com.smolkat.seedpaw.core.MarketFillResult
+import com.smolkat.seedpaw.core.MintedCatOutcome
 import com.smolkat.seedpaw.core.OfflineReport
 import com.smolkat.seedpaw.core.OrderSide
 import com.smolkat.seedpaw.core.Rarity
+import com.smolkat.seedpaw.core.StarterQuest
 import com.smolkat.seedpaw.core.ThemeMode
 import com.smolkat.seedpaw.core.ToyItem
+import java.util.concurrent.Executors
 
 /**
  * Single source of truth connecting SQLite atomic store, MarketRepository,
  * lifecycle offline checks, and lightweight UI state listeners.
+ * All SQLite reads/writes execute on a dedicated single-thread background executor
+ * so the 60fps Canvas UI thread never stalls.
  */
 class GameController(context: Context) {
     private val db = SeedPawDatabase(context.applicationContext)
     val market: MarketRepository = SimulatedMarketRepository(db)
     private val mainHandler = Handler(Looper.getMainLooper())
+    private val dbExecutor = Executors.newSingleThreadExecutor { r ->
+        Thread(r, "SeedPaw-DB").apply { isDaemon = true }
+    }
     private val listeners = mutableListOf<(GameSnapshot) -> Unit>()
 
+    @Volatile
     private var pendingOffline: OfflineReport? = null
+    @Volatile
     private var lastScouted: CatEntity? = null
+    @Volatile
+    private var lastScoutedNewCatdex: Boolean = false
     private var lastToast: ((String, Boolean) -> Unit)? = null
 
-    var snapshot: GameSnapshot = db.loadSnapshot()
+    @Volatile
+    var snapshot: GameSnapshot = db.loadSnapshot(includeAudit = false)
         private set
 
     private var tickActive = false
@@ -40,16 +53,23 @@ class GameController(context: Context) {
         override fun run() {
             if (!tickActive) return
             tickCounter++
-            // Advance simulated AI market every 6 seconds
-            val filled = market.advanceMarketTicks(1).getOrDefault(0)
-            if (filled > 0) {
-                lastToast?.invoke("AI trader bought $filled of your listed cat(s)!", true)
+            val runHabitatTick = (tickCounter % 10 == 0)
+            dbExecutor.execute {
+                // Advance simulated AI market every 6 seconds
+                val summary = market.advanceMarketTicks(1).getOrNull()
+                if (summary != null && summary.totalFills > 0) {
+                    val parts = mutableListOf<String>()
+                    if (summary.filledListings > 0) parts.add("${summary.filledListings} cat sale(s)")
+                    if (summary.filledOrders > 0) parts.add("${summary.filledOrders} limit order(s)")
+                    if (summary.matchedBounties > 0) parts.add("${summary.matchedBounties} bounty match(es)")
+                    notifyToast("Exchange filled: ${parts.joinToString(", ")}!", true)
+                }
+                // Credit 1 minute of passive habitat yield every 60 seconds (1:1 real-time parity)
+                if (runHabitatTick) {
+                    db.collectLiveHabitatTick(updateClock = (pendingOffline == null))
+                }
+                refreshSync()
             }
-            // Credit 1 minute of passive habitat yield every 30 seconds for live cozy progression
-            if (tickCounter % 5 == 0) {
-                db.collectLiveHabitatTick()
-            }
-            refresh()
             mainHandler.postDelayed(this, 6_000L)
         }
     }
@@ -68,8 +88,10 @@ class GameController(context: Context) {
     }
 
     fun onStart() {
-        pendingOffline = db.computePendingOfflineReport()
-        refresh()
+        dbExecutor.execute {
+            pendingOffline = db.computePendingOfflineReport()
+            refreshSync()
+        }
         if (!tickActive) {
             tickActive = true
             mainHandler.postDelayed(simTickRunnable, 6_000L)
@@ -81,155 +103,276 @@ class GameController(context: Context) {
         mainHandler.removeCallbacks(simTickRunnable)
     }
 
+    fun shutdown() {
+        onStop()
+        dbExecutor.shutdown()
+    }
+
     fun refresh() {
-        snapshot = db.loadSnapshot(pendingOffline = pendingOffline, lastScouted = lastScouted)
-        for (l in listeners.toList()) l(snapshot)
+        dbExecutor.execute { refreshSync() }
     }
 
-    fun claimOfflineReward(): Boolean {
-        val report = pendingOffline ?: return false
-        val res = db.claimOfflineReport(report)
-        if (res.isSuccess) {
-            pendingOffline = null
-            lastToast?.invoke("Claimed ${report.coinsEarned} Coins offline!", true)
-            refresh()
-            return true
+    private fun refreshSync(includeAudit: Boolean = false) {
+        val snap = db.loadSnapshot(
+            pendingOffline = pendingOffline,
+            lastScouted = lastScouted,
+            includeAudit = includeAudit,
+            lastScoutedNewCatdex = lastScoutedNewCatdex
+        )
+        snapshot = snap
+        mainHandler.post {
+            for (l in listeners.toList()) l(snap)
         }
-        lastToast?.invoke(res.exceptionOrNull()?.message ?: "Failed to claim reward", false)
-        return false
     }
 
-    fun dismissOfflineBanner() {
-        pendingOffline = null
-        refresh()
+    private fun notifyToast(msg: String, celebratory: Boolean) {
+        mainHandler.post { lastToast?.invoke(msg, celebratory) }
     }
 
-    fun refillFood(tier: FoodTier): Boolean {
-        val res = db.refillFood(tier)
-        return handleUnit(res, "Filled ${tier.displayName}!")
+    fun loadSandboxAudit(onReady: (GameSnapshot, List<LedgerEntry>) -> Unit) {
+        dbExecutor.execute {
+            val snap = db.loadSnapshot(
+                pendingOffline = pendingOffline,
+                lastScouted = lastScouted,
+                includeAudit = true,
+                lastScoutedNewCatdex = lastScoutedNewCatdex
+            )
+            val entries = db.queryRecentLedger(6)
+            snapshot = snap
+            mainHandler.post {
+                for (l in listeners.toList()) l(snap)
+                onReady(snap, entries)
+            }
+        }
     }
 
-    fun buyToy(toy: ToyItem): Boolean {
-        val res = db.buyToy(toy)
-        return handleUnit(res, "Placed ${toy.displayName} in habitat!")
+    fun claimOfflineReward(onSuccess: (() -> Unit)? = null) {
+        val report = pendingOffline ?: return
+        dbExecutor.execute {
+            val res = db.claimOfflineReport(report)
+            if (res.isSuccess) {
+                pendingOffline = null
+                notifyToast("Claimed ${report.coinsEarned} Coins offline!", true)
+                refreshSync()
+                onSuccess?.let { mainHandler.post(it) }
+            } else {
+                notifyToast(res.exceptionOrNull()?.message ?: "Failed to claim reward", false)
+            }
+        }
     }
 
-    fun scoutCat(useBaitTicket: Boolean): CatEntity? {
-        val res = db.scoutCat(useBaitTicket)
-        return res.onSuccess { cat ->
-            lastScouted = cat
-            lastToast?.invoke("Discovered ${cat.traits.displayName} (${cat.traits.rarity.displayName})!", cat.traits.rarity.isHighTier)
-            refresh()
-        }.onFailure { err ->
-            lastToast?.invoke(err.message ?: "Scout failed", false)
-        }.getOrNull()
+    fun refillFood(tier: FoodTier, onSuccess: (() -> Unit)? = null) {
+        runUnitAction("Filled ${tier.displayName}!", celebratory = false, onSuccess = onSuccess) {
+            db.refillFood(tier)
+        }
     }
 
-    fun fuseCats(catIds: List<Long>, useCatalyst: Boolean): CatEntity? {
-        val res = db.fuseThreeCats(catIds, useCatalyst)
-        return res.onSuccess { cat ->
-            lastScouted = cat
-            lastToast?.invoke("Fused into ${cat.traits.rarity.displayName} ${cat.traits.displayName}!", true)
-            refresh()
-        }.onFailure { err ->
-            lastToast?.invoke(err.message ?: "Fusion failed", false)
-        }.getOrNull()
+    fun buyToy(toy: ToyItem, onSuccess: (() -> Unit)? = null) {
+        runUnitAction("Placed ${toy.displayName} in habitat!", celebratory = true, onSuccess = onSuccess) {
+            db.buyToy(toy)
+        }
+    }
+
+    fun upgradeHabitatSlot(onSuccess: (() -> Unit)? = null) {
+        dbExecutor.execute {
+            db.upgradeHabitatSlot().onSuccess { cap ->
+                notifyToast("Expanded Habitat to $cap active slots!", true)
+                refreshSync()
+                onSuccess?.let { mainHandler.post(it) }
+            }.onFailure { err ->
+                notifyToast(err.message ?: "Expansion failed", false)
+            }
+        }
+    }
+
+    fun toggleCatHabitat(catId: Long, onDone: ((Boolean) -> Unit)? = null) {
+        dbExecutor.execute {
+            db.toggleCatHabitat(catId).onSuccess { nowInHab ->
+                notifyToast(if (nowInHab) "Moved cat into Active Habitat" else "Moved cat to Sanctuary Bench", false)
+                refreshSync()
+                onDone?.let { cb -> mainHandler.post { cb(nowInHab) } }
+            }.onFailure { err ->
+                notifyToast(err.message ?: "Could not move cat", false)
+            }
+        }
+    }
+
+    fun claimQuestReward(quest: StarterQuest, onSuccess: (() -> Unit)? = null) {
+        runUnitAction("Claimed ${quest.title} (+${quest.rewardCoins}c)!", celebratory = true, onSuccess = onSuccess) {
+            db.claimQuestReward(quest)
+        }
+    }
+
+    fun scoutCat(useBaitTicket: Boolean, onMinted: ((MintedCatOutcome) -> Unit)? = null) {
+        dbExecutor.execute {
+            db.scoutCat(useBaitTicket).onSuccess { outcome ->
+                lastScouted = outcome.cat
+                lastScoutedNewCatdex = outcome.isNewCatdex
+                if (onMinted == null) {
+                    notifyToast(
+                        "Discovered ${outcome.cat.traits.displayName} (${outcome.cat.traits.rarity.displayName})!",
+                        outcome.cat.traits.rarity.isHighTier
+                    )
+                }
+                refreshSync()
+                onMinted?.let { cb -> mainHandler.post { cb(outcome) } }
+            }.onFailure { err ->
+                notifyToast(err.message ?: "Scout failed", false)
+            }
+        }
+    }
+
+    fun fuseCats(catIds: List<Long>, useCatalyst: Boolean, onMinted: ((MintedCatOutcome) -> Unit)? = null) {
+        dbExecutor.execute {
+            db.fuseThreeCats(catIds, useCatalyst).onSuccess { outcome ->
+                lastScouted = outcome.cat
+                lastScoutedNewCatdex = outcome.isNewCatdex
+                if (onMinted == null) {
+                    notifyToast(
+                        "Fused into ${outcome.cat.traits.rarity.displayName} ${outcome.cat.traits.displayName}!",
+                        true
+                    )
+                }
+                refreshSync()
+                onMinted?.let { cb -> mainHandler.post { cb(outcome) } }
+            }.onFailure { err ->
+                notifyToast(err.message ?: "Fusion failed", false)
+            }
+        }
     }
 
     fun placeCommodityOrder(
         commodity: CommodityType,
         side: OrderSide,
         priceCoins: Long,
-        quantity: Long
-    ): MarketFillResult? {
-        val res = market.placeCommodityOrder(commodity, side, priceCoins, quantity)
-        return res.onSuccess { fill ->
-            val msg = if (fill.matchedQty > 0L) {
-                "Filled ${fill.matchedQty}x ${commodity.shortName} @ ${fill.averagePrice}"
-            } else {
-                "Posted ${side.name} order for ${quantity}x ${commodity.shortName}"
+        quantity: Long,
+        onDone: ((MarketFillResult) -> Unit)? = null
+    ) {
+        dbExecutor.execute {
+            market.placeCommodityOrder(commodity, side, priceCoins, quantity).onSuccess { fill ->
+                val msg = if (fill.matchedQty > 0L) {
+                    "Filled ${fill.matchedQty}x ${commodity.shortName} @ ${fill.averagePrice}"
+                } else {
+                    "Posted resting ${side.name} order for ${quantity}x ${commodity.shortName}"
+                }
+                notifyToast(msg, fill.matchedQty > 0L)
+                refreshSync()
+                onDone?.let { cb -> mainHandler.post { cb(fill) } }
+            }.onFailure { err ->
+                notifyToast(err.message ?: "Order rejected", false)
             }
-            lastToast?.invoke(msg, fill.matchedQty > 0L)
-            refresh()
-        }.onFailure { err ->
-            lastToast?.invoke(err.message ?: "Order rejected", false)
-        }.getOrNull()
+        }
     }
 
-    fun cancelOrder(orderId: Long): Boolean =
-        handleUnit(market.cancelCommodityOrder(orderId).map { }, "Order cancelled (fee burned)")
-
-    fun listCat(catEntityId: Long, priceCoins: Long): Boolean {
-        val res = market.listCatForSale(catEntityId, priceCoins)
-        return res.onSuccess {
-            lastToast?.invoke("Listed cat on Exchange (auto-matches bounties)", true)
-            refresh()
-        }.onFailure { err ->
-            lastToast?.invoke(err.message ?: "Listing failed", false)
-        }.isSuccess
+    fun cancelOrder(orderId: Long) {
+        runUnitAction("Order cancelled (1% fee burned)", celebratory = false) {
+            market.cancelCommodityOrder(orderId).map { }
+        }
     }
 
-    fun cancelListing(listingId: Long): Boolean =
-        handleUnit(market.cancelCatListing(listingId).map { }, "Listing cancelled (expiry fee burned)")
-
-    fun buyListing(listingId: Long): CatEntity? {
-        val res = market.buyCatListing(listingId)
-        return res.onSuccess { cat ->
-            lastToast?.invoke("Bought ${cat.traits.displayName}!", true)
-            refresh()
-        }.onFailure { err ->
-            lastToast?.invoke(err.message ?: "Buyout failed", false)
-        }.getOrNull()
+    fun listCat(catEntityId: Long, priceCoins: Long, onSuccess: (() -> Unit)? = null) {
+        dbExecutor.execute {
+            market.listCatForSale(catEntityId, priceCoins).onSuccess {
+                notifyToast("Listed cat on Exchange (auto-matches bounties)", true)
+                refreshSync()
+                onSuccess?.let { mainHandler.post(it) }
+            }.onFailure { err ->
+                notifyToast(err.message ?: "Listing failed", false)
+            }
+        }
     }
 
-    fun postBounty(minRarity: Rarity, pattern: CoatPattern?, minYield: Long, offerCoins: Long): Boolean =
-        handleUnit(
-            market.postTraitBounty(minRarity, pattern, minYield, offerCoins).map { },
-            "Trait Bounty posted & escrowed"
-        )
+    fun cancelListing(listingId: Long) {
+        runUnitAction("Listing cancelled (fee burned)", celebratory = false) {
+            market.cancelCatListing(listingId).map { }
+        }
+    }
 
-    fun cancelBounty(bountyId: Long): Boolean =
-        handleUnit(market.cancelTraitBounty(bountyId).map { }, "Bounty cancelled & refunded")
+    fun buyListing(listingId: Long, onSuccess: ((CatEntity) -> Unit)? = null) {
+        dbExecutor.execute {
+            market.buyCatListing(listingId).onSuccess { cat ->
+                notifyToast("Bought ${cat.traits.displayName}!", true)
+                refreshSync()
+                onSuccess?.let { cb -> mainHandler.post { cb(cat) } }
+            }.onFailure { err ->
+                notifyToast(err.message ?: "Buyout failed", false)
+            }
+        }
+    }
 
-    fun fulfillBounty(bountyId: Long, catEntityId: Long): Boolean =
-        handleUnit(market.fulfillBountyWithCat(bountyId, catEntityId).map { }, "Bounty fulfilled!")
+    fun postBounty(
+        minRarity: Rarity,
+        pattern: CoatPattern?,
+        minYield: Long,
+        offerCoins: Long,
+        onSuccess: (() -> Unit)? = null
+    ) {
+        runUnitAction("Trait Bounty posted & escrowed", celebratory = false, onSuccess = onSuccess) {
+            market.postTraitBounty(minRarity, pattern, minYield, offerCoins).map { }
+        }
+    }
 
-    fun importSeedSandbox(rawSeed: String): CatEntity? {
-        val res = db.importCatSeedSandbox(rawSeed)
-        return res.onSuccess { cat ->
-            lastScouted = cat
-            lastToast?.invoke("Verified & imported ${cat.traits.displayName}!", true)
-            refresh()
-        }.onFailure { err ->
-            lastToast?.invoke(err.message ?: "Invalid seed", false)
-        }.getOrNull()
+    fun cancelBounty(bountyId: Long) {
+        runUnitAction("Bounty cancelled & refunded (fee burned)", celebratory = false) {
+            market.cancelTraitBounty(bountyId).map { }
+        }
+    }
+
+    fun fulfillBounty(bountyId: Long, catEntityId: Long, onSuccess: (() -> Unit)? = null) {
+        runUnitAction("Bounty fulfilled!", celebratory = true, onSuccess = onSuccess) {
+            market.fulfillBountyWithCat(bountyId, catEntityId).map { }
+        }
+    }
+
+    fun importSeedSandbox(rawSeed: String, onSuccess: ((CatEntity) -> Unit)? = null) {
+        dbExecutor.execute {
+            db.importCatSeedSandbox(rawSeed).onSuccess { cat ->
+                notifyToast("Imported sandbox clone: ${cat.traits.displayName}", false)
+                refreshSync()
+                onSuccess?.let { cb -> mainHandler.post { cb(cat) } }
+            }.onFailure { err ->
+                notifyToast(err.message ?: "Invalid seed", false)
+            }
+        }
     }
 
     fun fastForwardMarket(ticks: Int, shockMultiplierBps: Long = 10_000L, label: String = "Fast-forwarded +${ticks}h") {
-        market.advanceMarketTicks(ticks, shockMultiplierBps)
-        lastToast?.invoke(label, false)
-        refresh()
+        dbExecutor.execute {
+            market.advanceMarketTicks(ticks, shockMultiplierBps)
+            notifyToast(label, false)
+            refreshSync()
+        }
     }
 
     fun injectLiquidity(coinsDelta: Long, shardsDelta: Long, label: String) {
-        db.injectSandboxLiquidity(coinsDelta, shardsDelta, label)
-        lastToast?.invoke(label, true)
-        refresh()
+        dbExecutor.execute {
+            db.injectSandboxLiquidity(coinsDelta, shardsDelta, label)
+            notifyToast(label, true)
+            refreshSync()
+        }
     }
 
     fun setThemeMode(mode: ThemeMode) {
-        db.setThemeMode(mode)
-        refresh()
+        dbExecutor.execute {
+            db.setThemeMode(mode)
+            refreshSync()
+        }
     }
 
-    fun recentLedger(limit: Int = 20): List<LedgerEntry> = db.queryRecentLedger(limit)
-
-    private fun handleUnit(res: Result<Unit>, successMsg: String): Boolean {
-        return res.onSuccess {
-            lastToast?.invoke(successMsg, false)
-            refresh()
-        }.onFailure { err ->
-            lastToast?.invoke(err.message ?: "Action failed", false)
-        }.isSuccess
+    private fun runUnitAction(
+        successMsg: String,
+        celebratory: Boolean,
+        onSuccess: (() -> Unit)? = null,
+        block: () -> Result<Unit>
+    ) {
+        dbExecutor.execute {
+            block().onSuccess {
+                notifyToast(successMsg, celebratory)
+                refreshSync()
+                onSuccess?.let { mainHandler.post(it) }
+            }.onFailure { err ->
+                notifyToast(err.message ?: "Action failed", false)
+            }
+        }
     }
 }

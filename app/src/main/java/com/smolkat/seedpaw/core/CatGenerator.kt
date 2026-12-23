@@ -22,8 +22,15 @@ object CatGenerator {
         "Star", "Berry", "Mint", "Glow"
     )
 
+    private val traitsCache: MutableMap<Long, CatTraits> = java.util.Collections.synchronizedMap(
+        object : java.util.LinkedHashMap<Long, CatTraits>(256, 0.75f, true) {
+            override fun removeEldestEntry(eldest: MutableMap.MutableEntry<Long, CatTraits>): Boolean = size > 512
+        }
+    )
+
     /** Maps a 64-bit raw seed strictly deterministically into CatTraits. */
     fun fromRawSeed(rawSeed: Long): CatTraits {
+        traitsCache[rawSeed]?.let { return it }
         val rng = SplitMix64(rawSeed)
 
         val rarityRollBps = rng.nextBps()
@@ -60,7 +67,7 @@ object CatGenerator {
         val suffix = NAME_SUFFIXES[rng.nextInt(NAME_SUFFIXES.size)]
         val canonical = SeedCodec.format(rawSeed)
 
-        return CatTraits(
+        val built = CatTraits(
             rawSeed = rawSeed,
             canonicalSeed = canonical,
             rarity = rarity,
@@ -76,6 +83,8 @@ object CatGenerator {
             displayName = "$prefix $suffix",
             catdexKey = "${rarity.name}:${pattern.name}"
         )
+        traitsCache[rawSeed] = built
+        return built
     }
 
     /** Parses and generates traits from a canonical seed string with CRC-16 check. */

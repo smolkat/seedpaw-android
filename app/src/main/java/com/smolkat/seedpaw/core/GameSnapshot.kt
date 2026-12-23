@@ -32,5 +32,12 @@ data class GameSnapshot(
     val effectiveTaxBps: Long,
     val themeMode: ThemeMode,
     val pendingOfflineReport: OfflineReport?,
-    val lastScoutedCat: CatEntity?
+    val lastScoutedCat: CatEntity?,
+    val habitatCapacity: Int = 5,
+    val extraHabitatSlots: Int = 0,
+    val activeHabitatCount: Int = 0,
+    val completedQuests: Set<StarterQuest> = emptySet(),
+    val claimedQuests: Set<StarterQuest> = emptySet(),
+    val lastScoutedNewCatdex: Boolean = false,
+    val auditLoaded: Boolean = true
 )

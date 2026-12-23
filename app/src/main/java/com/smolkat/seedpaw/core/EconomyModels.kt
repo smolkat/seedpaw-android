@@ -122,7 +122,22 @@ enum class LedgerTxType(val label: String, val isFaucet: Boolean, val isSink: Bo
     BOUNTY_ESCROW("Bounty Escrow", false, false),
     BOUNTY_REFUND("Bounty Refund", false, false),
     BOUNTY_FILL("Bounty Fill", false, false),
-    SANDBOX_INJECT("Sandbox Shock", true, false)
+    SANDBOX_INJECT("Sandbox Shock", true, false),
+    QUEST_REWARD("Starter Goal", true, false),
+    HABITAT_UPGRADE("Habitat Expansion", false, true)
+}
+
+enum class StarterQuest(
+    val title: String,
+    val desc: String,
+    val rewardCoins: Long,
+    val rewardShards: Long,
+    val rewardBait: Long
+) {
+    SCOUT_ONE("Scout a New Friend", "Scout any cat on the Scout tab", 160L, 0L, 1L),
+    REFILL_FOOD("Keep the Bowl Full", "Refill the Habitat Food Bowl", 120L, 0L, 0L),
+    TRADE_MARKET("Play the Exchange", "Buy, sell, or fill a Bounty on Market", 240L, 0L, 1L),
+    FUSE_CATS("Sanctuary Fusion", "Fuse 3 same-rarity cats into 1", 480L, 2L, 0L)
 }
 
 data class LedgerEntry(
@@ -179,3 +194,11 @@ data class MarketFillResult(
     val averagePrice: Long,
     val fillsCount: Int
 )
+
+data class MarketTickSummary(
+    val filledListings: Int,
+    val filledOrders: Int,
+    val matchedBounties: Int
+) {
+    val totalFills: Int get() = filledListings + filledOrders + matchedBounties
+}

@@ -117,4 +117,87 @@ class EconomyEngineTest {
         assertTrue(out1.pricePoints.size == CommodityType.entries.size)
         assertTrue(out1.newOrders.any { it.archetype == BotArchetype.ARBITRAGE_FLIPPER })
     }
+
+    @Test
+    fun restingPlayerCommodityOrdersCrossIncomingBotOrders() {
+        val playerBid = CommodityOrder(
+            id = 1L, commodity = CommodityType.BAIT_TICKET, side = OrderSide.BUY,
+            priceCoins = 195L, quantity = 5L, remaining = 5L,
+            ownerName = "You", isPlayer = true, archetype = null,
+            status = OrderStatus.OPEN, createdAtTick = 24L
+        )
+        val playerAsk = CommodityOrder(
+            id = 2L, commodity = CommodityType.FUSION_CATALYST, side = OrderSide.SELL,
+            priceCoins = 650L, quantity = 3L, remaining = 3L,
+            ownerName = "You", isPlayer = true, archetype = null,
+            status = OrderStatus.OPEN, createdAtTick = 24L
+        )
+        val botAskTooHigh = CommodityOrder(
+            id = 10L, commodity = CommodityType.BAIT_TICKET, side = OrderSide.SELL,
+            priceCoins = 210L, quantity = 4L, remaining = 4L,
+            ownerName = "Arb", isPlayer = false, archetype = BotArchetype.ARBITRAGE_FLIPPER,
+            status = OrderStatus.OPEN, createdAtTick = 25L
+        )
+        val botAskCrossing = CommodityOrder(
+            id = 11L, commodity = CommodityType.BAIT_TICKET, side = OrderSide.SELL,
+            priceCoins = 180L, quantity = 3L, remaining = 3L,
+            ownerName = "Arb", isPlayer = false, archetype = BotArchetype.ARBITRAGE_FLIPPER,
+            status = OrderStatus.OPEN, createdAtTick = 25L
+        )
+        val botBidCrossing = CommodityOrder(
+            id = 12L, commodity = CommodityType.FUSION_CATALYST, side = OrderSide.BUY,
+            priceCoins = 680L, quantity = 2L, remaining = 2L,
+            ownerName = "Whale", isPlayer = false, archetype = BotArchetype.WHALE_BREEDER,
+            status = OrderStatus.OPEN, createdAtTick = 25L
+        )
+
+        val matches = MarketEngine.matchRestingPlayerOrders(
+            playerOrders = listOf(playerBid, playerAsk),
+            botOrders = listOf(botAskTooHigh, botAskCrossing, botBidCrossing)
+        )
+        assertEquals(2, matches.size)
+        assertEquals(3L, matches[0].fillQty)
+        assertEquals(180L, matches[0].executionPrice)
+        assertEquals(195L, matches[0].playerLimitPrice)
+        assertEquals(2L, matches[1].fillQty)
+        assertEquals(680L, matches[1].executionPrice)
+    }
+
+    @Test
+    fun restingPlayerBountiesMatchCheapestEligibleBotListing() {
+        val rareTabby = CatGenerator.findSeedMeetingRarity(101L, Rarity.RARE, Rarity.RARE)
+        val bounty = TraitBounty(
+            id = 5L, buyerName = "You", isPlayer = true, archetype = null,
+            minRarity = Rarity.RARE, requiredPattern = rareTabby.pattern,
+            minYieldPerMin = 1L, offerCoins = 1_500L, createdAtTick = 24L
+        )
+        val expensiveListing = CatListing(
+            id = 20L, catEntityId = null, traits = rareTabby, priceCoins = 1_200L,
+            sellerName = "Flipper-1", isPlayer = false, archetype = BotArchetype.ARBITRAGE_FLIPPER,
+            createdAtTick = 25L, expiresAtTick = 73L
+        )
+        val cheaperListing = expensiveListing.copy(id = 21L, priceCoins = 900L)
+
+        val matches = MarketEngine.matchRestingPlayerBounties(
+            playerBounties = listOf(bounty),
+            botListings = listOf(expensiveListing, cheaperListing)
+        )
+        assertEquals(1, matches.size)
+        assertEquals(21L, matches[0].listingId)
+        assertEquals(900L, matches[0].listingPriceCoins)
+    }
+
+    @Test
+    fun yieldExcludesBenchedSandboxAndListedCats() {
+        val traits = CatGenerator.findSeedMeetingRarity(77L, Rarity.RARE, Rarity.RARE)
+        val active = CatEntity(1L, traits.canonicalSeed, traits, traits.displayName, 0L, CatOrigin.STARTER.label, isListed = false, inHabitat = true, isSandbox = false)
+        val benched = active.copy(id = 2L, inHabitat = false)
+        val sandbox = active.copy(id = 3L, inHabitat = true, isSandbox = true)
+        val listed = active.copy(id = 4L, isListed = true)
+
+        val yieldOnlyActive = GameMath.calculateTotalYieldPerMin(listOf(active), emptySet(), 0, false)
+        val yieldWithOthers = GameMath.calculateTotalYieldPerMin(listOf(active, benched, sandbox, listed), emptySet(), 0, false)
+        assertEquals(yieldOnlyActive, yieldWithOthers)
+        assertEquals(0L, GameMath.calculateTotalYieldPerMin(listOf(benched, sandbox, listed), emptySet(), 0, false))
+    }
 }
