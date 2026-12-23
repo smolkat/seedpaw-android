@@ -2,9 +2,9 @@ package com.smolkat.seedpaw.core
 
 enum class ThemeMode(val label: String) {
     SYSTEM("Auto"),
-    DARK("Cozy"),
-    AMOLED("OLED"),
-    LIGHT("Pastel")
+    LIGHT("Warm Cream"),
+    DARK("Twilight Velvet"),
+    AMOLED("Midnight Cozy")
 }
 
 data class GameSnapshot(

@@ -277,7 +277,7 @@ class ProgressTab(
 
             when {
                 claimed -> top.addView(UiTheme.chip(context, "Claimed", true, p, p.positive, compact = true) {})
-                ready -> top.addView(UiTheme.pillButton(context, "Claim", p.positive, 0xFF0A1412.toInt(), sizeSp = 12f) {
+                ready -> top.addView(UiTheme.pillButton(context, "Claim", p.positive, UiTheme.onAccent(p), sizeSp = 12f) {
                     controller.claimMilestone(m) {
                         SoundEngine.playLevelUp()
                         UiTheme.celebrateHaptic(this)

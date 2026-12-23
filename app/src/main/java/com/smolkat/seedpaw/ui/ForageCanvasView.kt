@@ -1,15 +1,17 @@
 package com.smolkat.seedpaw.ui
 
 import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.graphics.Canvas
 import android.graphics.Color
-import android.graphics.LinearGradient
 import android.graphics.Paint
 import android.graphics.Path
+import android.graphics.Rect
 import android.graphics.RectF
-import android.graphics.Shader
 import android.view.MotionEvent
 import android.view.View
+import com.smolkat.seedpaw.R
 import com.smolkat.seedpaw.core.CatEntity
 import com.smolkat.seedpaw.core.ForageBiome
 import kotlin.math.PI
@@ -19,17 +21,17 @@ import kotlin.math.sin
 import kotlin.random.Random
 
 /**
- * Interactive 60fps 2D foraging expedition canvas.
- * Tap loot nodes or anywhere on the terrain to leap your lead companion cat,
- * chaining timed catches for combo multipliers, Coins, Shards, Bait & Stray sightings.
+ * Interactive 60fps 2D foraging expedition canvas over hand-painted storybook biome art.
+ * Features custom illustrated Catnip/Berry/Firefly/Mystery-Paw nodes, dotted leap trails,
+ * dust poof particles, combo FEVER mode, and a lead CatSprite powered by CatCanvasView.
  */
 class ForageCanvasView(context: Context) : View(context) {
 
     enum class LootKind(val label: String, val coinMult: Float, val colorArgb: Int) {
-        CATNIP("Catnip", 1.0f, 0xFF4ADE80.toInt()),
-        BERRY("Wild Berry", 1.35f, 0xFFFB7185.toInt()),
-        FIREFLY("Firefly", 1.6f, 0xFFFBBF24.toInt()),
-        MYSTERY_PAW("Mystery Paw", 2.0f, 0xFFA78BFA.toInt())
+        CATNIP("Catnip", 1.0f, 0xFF34A867.toInt()),
+        BERRY("Wild Berry", 1.35f, 0xFFE6536E.toInt()),
+        FIREFLY("Firefly", 1.6f, 0xFFF59E0B.toInt()),
+        MYSTERY_PAW("Mystery Charm", 2.0f, 0xFF9366F5.toInt())
     }
 
     private data class LootNode(
@@ -47,8 +49,11 @@ class ForageCanvasView(context: Context) : View(context) {
         var vx: Float,
         var vy: Float,
         val color: Int,
-        var alpha: Float = 1f
+        var alpha: Float = 1f,
+        var size: Float = 4f
     )
+
+    private data class TrailDot(val x: Float, val y: Float, val bornMs: Long)
 
     private data class FloatPopup(
         var x: Float,
@@ -60,22 +65,24 @@ class ForageCanvasView(context: Context) : View(context) {
 
     var biome: ForageBiome = ForageBiome.SUNLIT_MEADOW
         set(value) {
-            field = value
-            cachedSky = null
-            invalidate()
+            if (field != value) {
+                field = value
+                cachedBiome = null
+                invalidate()
+            }
         }
     var leadCat: CatEntity? = null
     var onNodeHit: ((combo: Int) -> Unit)? = null
     var onExpeditionComplete: ((nodesHit: Int, maxCombo: Int) -> Unit)? = null
 
     private var active = false
-    private var paused = false
     private var startMs = 0L
     private val durationMs = 18_000L
     private var lastSpawnMs = 0L
     private var lastFrameMs = 0L
+    private var lastTrailMs = 0L
 
-    private var catX = 0.5f // normalized 0..1 while unmeasured, then px once measured
+    private var catX = 0.5f
     private var catY = 0.72f
     private var catTargetX = 0.5f
     private var catTargetY = 0.72f
@@ -90,15 +97,21 @@ class ForageCanvasView(context: Context) : View(context) {
     private var maxCombo = 0
     private val nodes = mutableListOf<LootNode>()
     private val particles = mutableListOf<Particle>()
+    private val trails = mutableListOf<TrailDot>()
     private val popups = mutableListOf<FloatPopup>()
     private val rng = Random(System.currentTimeMillis())
 
-    private var cachedSky: LinearGradient? = null
-    private var cachedW = 0f
-    private var cachedH = 0f
+    private var cachedBiomeBmp: Bitmap? = null
+    private var cachedBiome: ForageBiome? = null
+    private val bmpSrcRect = Rect()
+    private val bmpDstRect = RectF()
+    private val bmpPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
 
     private val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG)
-    private val strokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
+    private val strokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeCap = Paint.Cap.ROUND
+    }
     private val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         textAlign = Paint.Align.CENTER
         isFakeBoldText = true
@@ -119,15 +132,16 @@ class ForageCanvasView(context: Context) : View(context) {
 
     fun startExpedition() {
         active = true
-        paused = false
         startMs = System.currentTimeMillis()
         lastFrameMs = startMs
         lastSpawnMs = 0L
+        lastTrailMs = 0L
         nodesHit = 0
         combo = 0
         maxCombo = 0
         nodes.clear()
         particles.clear()
+        trails.clear()
         popups.clear()
         catInitPx = false
         pounceProgress = 1f
@@ -187,25 +201,24 @@ class ForageCanvasView(context: Context) : View(context) {
             lastSpawnMs = now
         }
 
-        // Check timer completion
         if (now - startMs >= durationMs) {
             finishExpedition()
             return
         }
 
-        // Spawn periodic loot nodes (up to 4 simultaneous)
-        val spawnInterval = when (biome) {
-            ForageBiome.SUNLIT_MEADOW -> 1350L
-            ForageBiome.MOSSY_HOLLOW -> 1200L
-            ForageBiome.MOONLIT_WHARF -> 1080L
-            ForageBiome.ASTRAL_CANOPY -> 960L
-        }
-        if (nodes.size < 4 && (now - lastSpawnMs >= spawnInterval || nodes.isEmpty())) {
+        val feverBoost = if (combo >= 4) 180L else 0L
+        val spawnInterval = (when (biome) {
+            ForageBiome.SUNLIT_MEADOW -> 1300L
+            ForageBiome.MOSSY_HOLLOW -> 1150L
+            ForageBiome.MOONLIT_WHARF -> 1020L
+            ForageBiome.ASTRAL_CANOPY -> 900L
+        } - feverBoost).coerceAtLeast(650L)
+
+        if (nodes.size < (if (combo >= 4) 5 else 4) && (now - lastSpawnMs >= spawnInterval || nodes.isEmpty())) {
             spawnLootNode(now)
             lastSpawnMs = now
         }
 
-        // Prune expired nodes -> reset combo on expiry
         val it = nodes.iterator()
         while (it.hasNext()) {
             val n = it.next()
@@ -217,28 +230,49 @@ class ForageCanvasView(context: Context) : View(context) {
             }
         }
 
-        // Animate cat pounce/dash
         if (pounceProgress < 1f) {
-            pounceProgress = (pounceProgress + dt * 4.2f).coerceAtMost(1f)
+            pounceProgress = (pounceProgress + dt * 4.5f).coerceAtMost(1f)
             val ease = 1f - (1f - pounceProgress) * (1f - pounceProgress)
             catX = pounceStartX + (catTargetX - pounceStartX) * ease
             catY = pounceStartY + (catTargetY - pounceStartY) * ease
-            // Collect any node brushed past mid-leap
-            checkCollisionNear(catX, catY, UiTheme.dp(context, 42f).toFloat(), now)
+            if (now - lastTrailMs >= 38L) {
+                lastTrailMs = now
+                trails.add(TrailDot(catX, catY, now))
+            }
+            if (pounceProgress >= 1f) {
+                // Soft grass dust poof on landing
+                repeat(5) {
+                    particles.add(
+                        Particle(
+                            x = catX + (rng.nextFloat() - 0.5f) * 26f,
+                            y = catY + UiTheme.dp(context, 12f),
+                            vx = (rng.nextFloat() - 0.5f) * 60f,
+                            vy = -25f - rng.nextFloat() * 35f,
+                            color = 0xFFFAF3E0.toInt(),
+                            alpha = 0.75f,
+                            size = UiTheme.dp(context, 4f).toFloat()
+                        )
+                    )
+                }
+            }
+            checkCollisionNear(catX, catY, UiTheme.dp(context, 44f).toFloat(), now)
         }
 
-        // Update particles
+        val trIt = trails.iterator()
+        while (trIt.hasNext()) {
+            if (now - trIt.next().bornMs > 420L) trIt.remove()
+        }
+
         val pit = particles.iterator()
         while (pit.hasNext()) {
             val p = pit.next()
             p.x += p.vx * dt
             p.y += p.vy * dt
-            p.vy += 240f * dt
+            p.vy += 220f * dt
             p.alpha -= dt * 2.1f
             if (p.alpha <= 0f) pit.remove()
         }
 
-        // Remove aged popups
         val popIt = popups.iterator()
         while (popIt.hasNext()) {
             if (now - popIt.next().bornMs > 900L) popIt.remove()
@@ -257,18 +291,18 @@ class ForageCanvasView(context: Context) : View(context) {
     private fun spawnLootNode(now: Long) {
         if (width <= 0 || height <= 0) return
         val marginX = width * 0.14f
-        val minY = height * 0.36f
-        val maxY = height * 0.86f
+        val minY = height * 0.50f
+        val maxY = height * 0.87f
         val x = marginX + rng.nextFloat() * (width - marginX * 2f)
         val y = minY + rng.nextFloat() * (maxY - minY)
         val roll = rng.nextInt(100)
         val kind = when {
             roll < 10 -> LootKind.MYSTERY_PAW
-            roll < 32 -> LootKind.FIREFLY
-            roll < 62 -> LootKind.BERRY
+            roll < 34 -> LootKind.FIREFLY
+            roll < 64 -> LootKind.BERRY
             else -> LootKind.CATNIP
         }
-        val life = if (kind == LootKind.FIREFLY || kind == LootKind.MYSTERY_PAW) 2850L else 3600L
+        val life = if (kind == LootKind.FIREFLY || kind == LootKind.MYSTERY_PAW) 2950L else 3650L
         nodes.add(LootNode(x = x, y = y, kind = kind, bornMs = now, lifeMs = life))
     }
 
@@ -277,7 +311,7 @@ class ForageCanvasView(context: Context) : View(context) {
         if (event.action == MotionEvent.ACTION_DOWN) {
             if (!catInitPx) initCatPos()
             val tx = event.x.coerceIn(width * 0.08f, width * 0.92f)
-            val ty = event.y.coerceIn(height * 0.34f, height * 0.90f)
+            val ty = event.y.coerceIn(height * 0.45f, height * 0.90f)
             pounceStartX = catX
             pounceStartY = catY
             catTargetX = tx
@@ -286,8 +320,7 @@ class ForageCanvasView(context: Context) : View(context) {
             pounceProgress = 0f
 
             val now = System.currentTimeMillis()
-            // Generous tap radius immediately catches clicked node as well
-            checkCollisionNear(tx, ty, UiTheme.dp(context, 46f).toFloat(), now)
+            checkCollisionNear(tx, ty, UiTheme.dp(context, 48f).toFloat(), now)
             invalidate()
             return true
         }
@@ -303,17 +336,19 @@ class ForageCanvasView(context: Context) : View(context) {
                 combo++
                 if (combo > maxCombo) maxCombo = combo
                 val estCoins = (biome.baseCoinsPerNode * n.kind.coinMult * (1f + combo * 0.08f)).toLong()
-                popups.add(FloatPopup(n.x, n.y - 18f, "+${estCoins}c" + if (combo >= 2) " ×$combo" else "", n.kind.colorArgb, now))
-                repeat(10) {
+                val label = if (combo >= 4) "+${estCoins}c FEVER ×$combo!" else if (combo >= 2) "+${estCoins}c ×$combo" else "+${estCoins}c"
+                popups.add(FloatPopup(n.x, n.y - 20f, label, n.kind.colorArgb, now))
+                repeat(12) {
                     val ang = rng.nextDouble() * PI * 2.0
-                    val spd = 70f + rng.nextFloat() * 140f
+                    val spd = 75f + rng.nextFloat() * 145f
                     particles.add(
                         Particle(
                             x = n.x,
                             y = n.y,
                             vx = (cos(ang) * spd).toFloat(),
-                            vy = (sin(ang) * spd - 45f).toFloat(),
-                            color = n.kind.colorArgb
+                            vy = (sin(ang) * spd - 48f).toFloat(),
+                            color = n.kind.colorArgb,
+                            size = UiTheme.dp(context, 3.6f).toFloat()
                         )
                     )
                 }
@@ -323,116 +358,231 @@ class ForageCanvasView(context: Context) : View(context) {
         }
     }
 
+    private fun ensureBiomeBitmap(): Bitmap? {
+        if (cachedBiome == biome && cachedBiomeBmp != null) return cachedBiomeBmp
+        val resId = when (biome) {
+            ForageBiome.SUNLIT_MEADOW -> R.drawable.biome_meadow
+            ForageBiome.MOSSY_HOLLOW -> R.drawable.biome_hollow
+            ForageBiome.MOONLIT_WHARF -> R.drawable.biome_wharf
+            ForageBiome.ASTRAL_CANOPY -> R.drawable.biome_astral
+        }
+        cachedBiomeBmp = runCatching { BitmapFactory.decodeResource(resources, resId) }.getOrNull()
+        cachedBiome = biome
+        return cachedBiomeBmp
+    }
+
     override fun onDraw(canvas: Canvas) {
         super.onDraw(canvas)
         val w = width.toFloat()
         val h = height.toFloat()
         if (w <= 0f || h <= 0f) return
         val now = System.currentTimeMillis()
+        val timeSec = (now % 100_000L) / 1000f
 
-        // 1. Biome Sky Gradient
-        if (cachedSky == null || cachedW != w || cachedH != h) {
-            cachedSky = LinearGradient(0f, 0f, 0f, h * 0.55f, biome.skyTopArgb, biome.skyBottomArgb, Shader.TileMode.CLAMP)
-            cachedW = w
-            cachedH = h
-        }
-        fillPaint.shader = cachedSky
-        canvas.drawRect(0f, 0f, w, h * 0.52f, fillPaint)
-        fillPaint.shader = null
-
-        // Subtle ambient stars / pollen dots in sky
-        fillPaint.color = UiTheme.withAlpha(biome.accentArgb, 130)
-        for (i in 0 until 12) {
-            val sx = ((i * 89 + (now / 45L).toInt() * ((i % 3) + 1)) % 1000) / 1000f * w
-            val sy = ((i * 53 + 19) % 42) / 100f * h
-            canvas.drawCircle(sx, sy, if (i % 3 == 0) 3.2f else 2f, fillPaint)
-        }
-
-        // Distant hills
-        fillPaint.color = UiTheme.withAlpha(biome.groundArgb, 190)
+        // Rounded clip
+        val cr = UiTheme.dp(context, 18f).toFloat()
         path.reset()
-        path.moveTo(0f, h * 0.44f)
-        path.quadTo(w * 0.25f, h * 0.31f, w * 0.55f, h * 0.40f)
-        path.quadTo(w * 0.80f, h * 0.47f, w, h * 0.35f)
-        path.lineTo(w, h)
-        path.lineTo(0f, h)
-        path.close()
-        canvas.drawPath(path, fillPaint)
+        hudRect.set(0f, 0f, w, h)
+        path.addRoundRect(hudRect, cr, cr, Path.Direction.CW)
+        canvas.save()
+        canvas.clipPath(path)
 
-        // Foreground forage floor
-        fillPaint.color = biome.groundArgb
-        canvas.drawRect(0f, h * 0.43f, w, h, fillPaint)
+        // 1. Hand-Painted Watercolor Biome Backdrop (center-crop cover)
+        val bmp = ensureBiomeBitmap()
+        if (bmp != null) {
+            val bw = bmp.width.toFloat()
+            val bh = bmp.height.toFloat()
+            val viewRatio = w / h
+            val bmpRatio = bw / bh
+            if (bmpRatio > viewRatio) {
+                val cropW = bh * viewRatio
+                val left = ((bw - cropW) * 0.5f).toInt()
+                bmpSrcRect.set(left, 0, (left + cropW).toInt(), bh.toInt())
+            } else {
+                val cropH = bw / viewRatio
+                val top = ((bh - cropH) * 0.5f).toInt()
+                bmpSrcRect.set(0, top, bw.toInt(), (top + cropH).toInt())
+            }
+            bmpDstRect.set(0f, 0f, w, h)
+            canvas.drawBitmap(bmp, bmpSrcRect, bmpDstRect, bmpPaint)
+        } else {
+            fillPaint.color = biome.groundArgb
+            canvas.drawRect(0f, 0f, w, h, fillPaint)
+        }
 
-        // 2. Active Loot Nodes
+        // Gentle atmospheric motes
+        fillPaint.color = UiTheme.withAlpha(0xFFFFF8E1.toInt(), 130)
+        for (i in 0 until 8) {
+            val mx = w * ((i * 0.13f + timeSec * 0.015f) % 1f)
+            val my = h * (0.18f + (i % 4) * 0.14f) + sin(timeSec * 1.4f + i) * 8f
+            canvas.drawCircle(mx, my, 2.5f + (i % 2), fillPaint)
+        }
+
+        // Dotted leap trail behind cat
+        for (td in trails) {
+            val age = (now - td.bornMs) / 420f
+            val alpha = ((1f - age).coerceIn(0f, 1f) * 140).toInt()
+            fillPaint.color = UiTheme.withAlpha(0xFFFFFFFF.toInt(), alpha)
+            canvas.drawCircle(td.x, td.y + UiTheme.dp(context, 10f), UiTheme.dp(context, 3f) * (1f - age * 0.5f), fillPaint)
+        }
+
+        // 2. Illustrated Loot Nodes
         val nodeR = UiTheme.dp(context, 18f).toFloat()
         for (n in nodes) {
             if (n.hit) continue
             val fracLeft = (1f - (now - n.bornMs).toFloat() / n.lifeMs.toFloat()).coerceIn(0f, 1f)
-            val pulse = 1f + 0.08f * sin(now / 120.0).toFloat()
+            val bob = sin(timeSec * 4.5f + n.x * 0.05f) * UiTheme.dp(context, 3f)
+            val nx = n.x
+            val ny = n.y + bob
 
-            // Outer glowing aura
-            fillPaint.color = UiTheme.withAlpha(n.kind.colorArgb, 55)
-            canvas.drawCircle(n.x, n.y, nodeR * 1.45f * pulse, fillPaint)
+            // Soft ground shadow
+            fillPaint.color = UiTheme.withAlpha(0xFF1F1612.toInt(), 55)
+            canvas.drawOval(n.x - nodeR * 0.7f, n.y + nodeR * 0.65f, n.x + nodeR * 0.7f, n.y + nodeR * 0.98f, fillPaint)
 
-            // Shrinking countdown ring
+            // Warm glowing halo + timer ring
+            fillPaint.color = UiTheme.withAlpha(0xFFFFFDF7.toInt(), 155)
+            canvas.drawCircle(nx, ny, nodeR * 1.05f, fillPaint)
             strokePaint.color = n.kind.colorArgb
             strokePaint.strokeWidth = UiTheme.dp(context, 3f).toFloat()
-            arcRect.set(n.x - nodeR * 1.2f, n.y - nodeR * 1.2f, n.x + nodeR * 1.2f, n.y + nodeR * 1.2f)
+            arcRect.set(nx - nodeR * 1.15f, ny - nodeR * 1.15f, nx + nodeR * 1.15f, ny + nodeR * 1.15f)
             canvas.drawArc(arcRect, -90f, 360f * fracLeft, false, strokePaint)
 
-            // Core orb / symbol
-            fillPaint.color = n.kind.colorArgb
-            canvas.drawCircle(n.x, n.y, nodeR * 0.72f * pulse, fillPaint)
-            fillPaint.color = Color.WHITE
-            canvas.drawCircle(n.x - nodeR * 0.2f, n.y - nodeR * 0.2f, nodeR * 0.2f, fillPaint)
+            drawLootIllustration(canvas, n.kind, nx, ny, nodeR * 0.78f, timeSec)
         }
 
         // 3. Lead Cat (leaping arc when pouncing!)
         if (!catInitPx) initCatPos()
         val hopOffset = if (pounceProgress < 1f) {
-            sin(pounceProgress * PI).toFloat() * UiTheme.dp(context, 28f).toFloat()
+            sin(pounceProgress * PI).toFloat() * UiTheme.dp(context, 30f).toFloat()
         } else {
             sin(now / 260.0).toFloat().coerceAtLeast(0f) * UiTheme.dp(context, 3f).toFloat()
         }
-        drawMiniForagerCat(canvas, catX, catY - hopOffset, hopOffset)
+        drawForagerCat(canvas, catX, catY - hopOffset, hopOffset)
 
-        // 4. Burst Particles & Floating Loot Text
+        // 4. Burst Particles & Floating Popups
         for (p in particles) {
             fillPaint.color = UiTheme.withAlpha(p.color, (p.alpha.coerceIn(0f, 1f) * 255).toInt())
-            canvas.drawCircle(p.x, p.y, UiTheme.dp(context, 3.5f).toFloat(), fillPaint)
+            canvas.drawCircle(p.x, p.y, p.size, fillPaint)
         }
         textPaint.textSize = UiTheme.dp(context, 14f).toFloat()
         for (pop in popups) {
             val age = (now - pop.bornMs) / 900f
             val alpha = ((1f - age).coerceIn(0f, 1f) * 255).toInt()
+            // Subtle warm cream outline for instant legibility over painted grass
+            textPaint.color = UiTheme.withAlpha(0xFF2B1D16.toInt(), alpha)
+            val py = pop.y - age * UiTheme.dp(context, 36f)
+            canvas.drawText(pop.text, pop.x + 1.5f, py + 1.5f, textPaint)
             textPaint.color = UiTheme.withAlpha(pop.color, alpha)
-            canvas.drawText(pop.text, pop.x, pop.y - age * UiTheme.dp(context, 36f), textPaint)
+            canvas.drawText(pop.text, pop.x, py, textPaint)
         }
 
-        // 5. Top HUD Bar (Time Remaining, Catches, Combo)
+        // 5. Cozy Top HUD Pill + Timer Progress Bar
         val pad = UiTheme.dp(context, 10f).toFloat()
-        val hudH = UiTheme.dp(context, 32f).toFloat()
-        fillPaint.color = UiTheme.withAlpha(0xFF090D16.toInt(), 185)
+        val hudH = UiTheme.dp(context, 34f).toFloat()
+        fillPaint.color = UiTheme.withAlpha(0xFF2B1E1A.toInt(), 205)
         hudRect.set(pad, pad, w - pad, pad + hudH)
         canvas.drawRoundRect(hudRect, hudH / 2f, hudH / 2f, fillPaint)
 
-        val secLeft = if (active) (((durationMs - (now - startMs)).coerceAtLeast(0L) + 999L) / 1000L).toInt() else 18
+        // Warm gold FEVER border around canvas when streak >= 4
+        if (active && combo >= 4) {
+            strokePaint.color = UiTheme.withAlpha(0xFFFBBF24.toInt(), 200)
+            strokePaint.strokeWidth = UiTheme.dp(context, 3f).toFloat()
+            canvas.drawRoundRect(0f, 0f, w, h, cr, cr, strokePaint)
+        }
+
+        val msLeft = if (active) (durationMs - (now - startMs)).coerceAtLeast(0L) else durationMs
+        val secLeft = if (active) ((msLeft + 999L) / 1000L).toInt() else 18
+        if (active) {
+            val timerFrac = (msLeft.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f)
+            fillPaint.color = if (combo >= 4) 0xFFFBBF24.toInt() else 0xFF4ADE80.toInt()
+            canvas.drawRoundRect(pad + 12f, pad + hudH - 4f, pad + 12f + (w - 2f * pad - 24f) * timerFrac, pad + hudH, 3f, 3f, fillPaint)
+        }
+
         textPaint.textSize = UiTheme.dp(context, 12.5f).toFloat()
-        textPaint.color = Color.WHITE
+        textPaint.color = 0xFFFFF8F0.toInt()
         val statusText = if (active) {
-            "${biome.displayName}  •  ${secLeft}s  •  $nodesHit caught" + if (combo >= 2) "  •  ×$combo!" else ""
+            val streakPart = when {
+                combo >= 4 -> "  •  FEVER ×$combo!"
+                combo >= 2 -> "  •  ×$combo"
+                else -> ""
+            }
+            "${biome.displayName}  •  ${secLeft}s  •  $nodesHit found$streakPart"
         } else {
             "${biome.displayName}  •  Tap Start Expedition below!"
         }
-        canvas.drawText(statusText, w / 2f, pad + hudH * 0.65f, textPaint)
+        canvas.drawText(statusText, w / 2f, pad + hudH * 0.62f, textPaint)
+
+        canvas.restore()
     }
 
-    private fun drawMiniForagerCat(canvas: Canvas, cx: Float, cy: Float, hopOffset: Float) {
-        val r = UiTheme.dp(context, 21f).toFloat()
-        val shadowScale = (1f - hopOffset / 90f).coerceIn(0.45f, 1f)
+    private fun drawLootIllustration(canvas: Canvas, kind: LootKind, cx: Float, cy: Float, r: Float, timeSec: Float) {
+        when (kind) {
+            LootKind.CATNIP -> {
+                // Twin lush serrated green botanical leaves
+                fillPaint.color = 0xFF2FA35E.toInt()
+                path.reset()
+                path.moveTo(cx, cy + r * 0.65f)
+                path.quadTo(cx - r * 0.9f, cy, cx - r * 0.15f, cy - r * 0.78f)
+                path.quadTo(cx + r * 0.45f, cy - r * 0.1f, cx, cy + r * 0.65f)
+                canvas.drawPath(path, fillPaint)
+
+                fillPaint.color = 0xFF4ADE80.toInt()
+                path.reset()
+                path.moveTo(cx, cy + r * 0.65f)
+                path.quadTo(cx + r * 0.15f, cy - r * 0.15f, cx + r * 0.75f, cy - r * 0.42f)
+                path.quadTo(cx + r * 0.85f, cy + r * 0.35f, cx, cy + r * 0.65f)
+                canvas.drawPath(path, fillPaint)
+
+                strokePaint.color = 0xFFE6FFEF.toInt()
+                strokePaint.strokeWidth = (r * 0.13f).coerceAtLeast(1.5f)
+                canvas.drawLine(cx, cy + r * 0.55f, cx - r * 0.08f, cy - r * 0.45f, strokePaint)
+            }
+            LootKind.BERRY -> {
+                // Plump trio of glossy forest berries + tiny leaf stem
+                fillPaint.color = 0xFFE13D62.toInt()
+                canvas.drawCircle(cx - r * 0.28f, cy + r * 0.12f, r * 0.40f, fillPaint)
+                canvas.drawCircle(cx + r * 0.28f, cy + r * 0.12f, r * 0.40f, fillPaint)
+                fillPaint.color = 0xFFFB5C7E.toInt()
+                canvas.drawCircle(cx, cy - r * 0.22f, r * 0.44f, fillPaint)
+                fillPaint.color = Color.WHITE
+                canvas.drawCircle(cx - r * 0.14f, cy - r * 0.36f, r * 0.13f, fillPaint)
+                fillPaint.color = 0xFF34A867.toInt()
+                path.reset()
+                path.moveTo(cx, cy - r * 0.58f)
+                path.quadTo(cx + r * 0.42f, cy - r * 0.88f, cx + r * 0.56f, cy - r * 0.52f)
+                path.close()
+                canvas.drawPath(path, fillPaint)
+            }
+            LootKind.FIREFLY -> {
+                val flap = sin(timeSec * 18f) * r * 0.25f
+                fillPaint.color = UiTheme.withAlpha(0xFFFFFFFF.toInt(), 210)
+                canvas.drawOval(cx - r * 0.85f, cy - r * 0.65f + flap, cx - r * 0.05f, cy + r * 0.05f, fillPaint)
+                canvas.drawOval(cx + r * 0.05f, cy - r * 0.65f - flap, cx + r * 0.85f, cy + r * 0.05f, fillPaint)
+                fillPaint.color = 0xFFF59E0B.toInt()
+                canvas.drawCircle(cx, cy + r * 0.15f, r * 0.46f, fillPaint)
+                fillPaint.color = 0xFFFEF08A.toInt()
+                canvas.drawCircle(cx, cy + r * 0.15f, r * 0.26f, fillPaint)
+            }
+            LootKind.MYSTERY_PAW -> {
+                // Shimmering lavender pawprint charm
+                fillPaint.color = 0xFF8B5CF6.toInt()
+                canvas.drawOval(cx - r * 0.44f, cy - r * 0.05f, cx + r * 0.44f, cy + r * 0.58f, fillPaint)
+                canvas.drawCircle(cx - r * 0.46f, cy - r * 0.28f, r * 0.19f, fillPaint)
+                canvas.drawCircle(cx - r * 0.16f, cy - r * 0.52f, r * 0.19f, fillPaint)
+                canvas.drawCircle(cx + r * 0.16f, cy - r * 0.52f, r * 0.19f, fillPaint)
+                canvas.drawCircle(cx + r * 0.46f, cy - r * 0.28f, r * 0.19f, fillPaint)
+                fillPaint.color = 0xFFFDE68A.toInt()
+                canvas.drawCircle(cx, cy + r * 0.24f, r * 0.15f, fillPaint)
+            }
+        }
+    }
+
+    private fun drawForagerCat(canvas: Canvas, cx: Float, cy: Float, hopOffset: Float) {
+        val r = UiTheme.dp(context, 22f).toFloat()
+        val shadowScale = (1f - hopOffset / 95f).coerceIn(0.45f, 1f)
         fillPaint.shader = null
-        fillPaint.color = UiTheme.withAlpha(Color.BLACK, 75)
-        canvas.drawOval(cx - r * shadowScale, cy + hopOffset + r * 0.55f, cx + r * shadowScale, cy + hopOffset + r * 0.98f, fillPaint)
+        fillPaint.color = UiTheme.withAlpha(0xFF2B1D16.toInt(), 85)
+        canvas.drawOval(cx - r * shadowScale, cy + hopOffset + r * 0.52f, cx + r * shadowScale, cy + hopOffset + r * 0.94f, fillPaint)
 
         val traits = leadCat?.traits
         if (traits != null) {
@@ -456,7 +606,6 @@ class ForageCanvasView(context: Context) : View(context) {
             return
         }
 
-        // Fallback orange tabby silhouette if no active cat is in sanctuary
         fillPaint.color = 0xFFF59E0B.toInt()
         canvas.drawOval(cx - r * 0.85f, cy - r * 0.2f, cx + r * 0.85f, cy + r * 0.85f, fillPaint)
         canvas.drawCircle(cx, cy - r * 0.42f, r * 0.72f, fillPaint)

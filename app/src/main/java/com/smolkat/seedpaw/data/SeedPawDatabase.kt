@@ -300,7 +300,7 @@ class SeedPawDatabase(context: Context) :
             put("food_remaining_min", 60)
             put("last_wall_ms", nowWall)
             put("last_elapsed_ms", nowElapsed)
-            put("theme_mode", ThemeMode.DARK.name)
+            put("theme_mode", ThemeMode.LIGHT.name)
             put("total_fusions", 0)
             put("total_cats_burned", 0)
             put("extra_habitat_slots", 0)
@@ -437,7 +437,7 @@ class SeedPawDatabase(context: Context) :
         var marketTick = 0L
         var activeFood: FoodTier? = null
         var foodRemaining = 0
-        var themeMode = ThemeMode.DARK
+        var themeMode = ThemeMode.LIGHT
         var totalFusions = 0
         var totalCatsBurned = 0
         var extraHabitatSlots = 0
@@ -461,7 +461,7 @@ class SeedPawDatabase(context: Context) :
                 activeFood = foodStr?.let { runCatching { FoodTier.valueOf(it) }.getOrNull() }
                 foodRemaining = c.getInt(c.getColumnIndexOrThrow("food_remaining_min"))
                 val themeStr = c.getString(c.getColumnIndexOrThrow("theme_mode"))
-                themeMode = runCatching { ThemeMode.valueOf(themeStr) }.getOrDefault(ThemeMode.DARK)
+                themeMode = runCatching { ThemeMode.valueOf(themeStr) }.getOrDefault(ThemeMode.LIGHT)
                 totalFusions = c.getInt(c.getColumnIndexOrThrow("total_fusions"))
                 totalCatsBurned = c.getInt(c.getColumnIndexOrThrow("total_cats_burned"))
                 val extraIdx = c.getColumnIndex("extra_habitat_slots")
@@ -1714,7 +1714,7 @@ class SeedPawDatabase(context: Context) :
         val seedBase = 0x5EED_0000_0000_2026L + preset.ordinal * 9973L
 
         val currentTheme = db.rawQuery("SELECT theme_mode FROM wallet_state WHERE id = 1", null).use { c ->
-            if (c.moveToFirst()) c.getString(0) else ThemeMode.DARK.name
+            if (c.moveToFirst()) c.getString(0) else ThemeMode.LIGHT.name
         }
         db.delete("cats", null, null)
         db.delete("owned_toys", null, null)

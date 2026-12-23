@@ -169,7 +169,7 @@ class ForageTab(
             context,
             if (canAffordStamina) "Start Expedition (${snap.selectedBiome.staminaCost} ⚡)" else "Need Food Bowl (Home) for ⚡",
             if (canAffordStamina) p.accent else p.surfaceHigh,
-            if (canAffordStamina) 0xFF100F1B.toInt() else p.textSecondary,
+            if (canAffordStamina) UiTheme.onAccent(p) else p.textSecondary,
             if (canAffordStamina) Color.TRANSPARENT else p.stroke,
             13.5f
         ) {
@@ -233,7 +233,7 @@ class ForageTab(
             }
             if (snap.tutorialStage == 3) {
                 resCard.addView(
-                    UiTheme.pillButton(context, "Scout with Your New Bait →", p.positive, 0xFF0A1412.toInt(), sizeSp = 12.5f) {
+                    UiTheme.pillButton(context, "Scout with Your New Bait →", p.positive, UiTheme.onAccent(p), sizeSp = 12.5f) {
                         onNavigateTab(2)
                     }.apply { layoutParams = UiTheme.marginTop(context, 8f) }
                 )
@@ -275,7 +275,7 @@ class ForageTab(
             }
             val nameTxt = if (unlocked) b.displayName else "🔒 ${b.displayName} (Req Lv ${b.reqForagingLevel})"
             top.addView(
-                UiTheme.label(context, nameTxt, 13.5f, if (selected) p.accent else p.textPrimary, bold = true),
+                UiTheme.label(context, nameTxt, 13.5f, if (selected) p.textPrimary else p.textPrimary, bold = true),
                 LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
             )
             top.addView(

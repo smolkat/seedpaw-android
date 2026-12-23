@@ -19,6 +19,7 @@ import android.widget.TextView
 import com.smolkat.seedpaw.core.GameMath
 import com.smolkat.seedpaw.core.GameSnapshot
 import com.smolkat.seedpaw.data.GameController
+import com.smolkat.seedpaw.ui.CozyIconView
 import com.smolkat.seedpaw.ui.Dialogs
 import com.smolkat.seedpaw.ui.ForageTab
 import com.smolkat.seedpaw.ui.HabitatTab
@@ -51,10 +52,16 @@ class MainActivity : Activity() {
     private lateinit var shardsText: TextView
     private lateinit var yieldText: TextView
     private lateinit var staminaText: TextView
-    private lateinit var muteBtn: TextView
+    private lateinit var coinIcon: CozyIconView
+    private lateinit var shardIcon: CozyIconView
+    private lateinit var staminaIcon: CozyIconView
+    private lateinit var muteIcon: CozyIconView
+    private lateinit var muteBtnWrap: FrameLayout
     private var qaBtn: TextView? = null
-    private lateinit var helpBtn: TextView
-    private lateinit var themeBtn: TextView
+    private lateinit var helpIcon: CozyIconView
+    private lateinit var helpBtnWrap: FrameLayout
+    private lateinit var themeIcon: CozyIconView
+    private lateinit var themeBtnWrap: FrameLayout
 
     private lateinit var habitatTab: HabitatTab
     private lateinit var forageTab: ForageTab
@@ -124,14 +131,37 @@ class MainActivity : Activity() {
         val walletRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
+            layoutParams = UiTheme.marginTop(this@MainActivity, 2f)
         }
-        coinsText = UiTheme.label(this, "450c", 13.5f, 0xFFFBBF24.toInt(), bold = true)
-        shardsText = UiTheme.label(this, "  •  0s", 12.5f, 0xFFC084FC.toInt(), bold = true)
-        yieldText = UiTheme.label(this, "  (+0/m)", 11.5f, 0xFF9EA6C0.toInt())
-        staminaText = UiTheme.label(this, "  •  ⚡6", 11.5f, 0xFF34D399.toInt(), bold = true)
+        val iconSz = UiTheme.dp(this, 13f)
+        coinIcon = CozyIconView(this, CozyIconView.Kind.COIN).apply {
+            tintColor = 0xFFD47B15.toInt()
+            layoutParams = LinearLayout.LayoutParams(iconSz, iconSz).apply { rightMargin = UiTheme.dp(this@MainActivity, 3f) }
+        }
+        coinsText = UiTheme.label(this, "450c", 13f, 0xFFD47B15.toInt(), bold = true, tabular = true)
+        shardIcon = CozyIconView(this, CozyIconView.Kind.SHARD).apply {
+            tintColor = 0xFF2E8B64.toInt()
+            layoutParams = LinearLayout.LayoutParams(iconSz, iconSz).apply {
+                leftMargin = UiTheme.dp(this@MainActivity, 8f)
+                rightMargin = UiTheme.dp(this@MainActivity, 3f)
+            }
+        }
+        shardsText = UiTheme.label(this, "0s", 12.5f, 0xFF2E8B64.toInt(), bold = true, tabular = true)
+        yieldText = UiTheme.label(this, " (+0/m)", 11.5f, 0xFF7D6659.toInt(), tabular = true)
+        staminaIcon = CozyIconView(this, CozyIconView.Kind.STAMINA).apply {
+            tintColor = 0xFF2E8B64.toInt()
+            layoutParams = LinearLayout.LayoutParams(iconSz, iconSz).apply {
+                leftMargin = UiTheme.dp(this@MainActivity, 7f)
+                rightMargin = UiTheme.dp(this@MainActivity, 2f)
+            }
+        }
+        staminaText = UiTheme.label(this, "6", 12.5f, 0xFF2E8B64.toInt(), bold = true, tabular = true)
+        walletRow.addView(coinIcon)
         walletRow.addView(coinsText)
+        walletRow.addView(shardIcon)
         walletRow.addView(shardsText)
         walletRow.addView(yieldText)
+        walletRow.addView(staminaIcon)
         walletRow.addView(staminaText)
         leftCol.addView(walletRow)
         headerBar.addView(leftCol)
@@ -156,53 +186,44 @@ class MainActivity : Activity() {
             headerBar.addView(qaBtn)
         }
 
-        muteBtn = TextView(this).apply {
-            text = "🔊"
-            setTextSize(12f)
-            gravity = Gravity.CENTER
-            val h = UiTheme.dp(this@MainActivity, 9f)
-            val v = UiTheme.dp(this@MainActivity, 7f)
-            setPadding(h, v, h, v)
-            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
-                rightMargin = UiTheme.dp(this@MainActivity, 5f)
+        val btnBox = UiTheme.dp(this, 34f)
+        val glyphSz = UiTheme.dp(this, 18f)
+
+        muteIcon = CozyIconView(this, CozyIconView.Kind.SOUND_ON)
+        muteBtnWrap = FrameLayout(this).apply {
+            layoutParams = LinearLayout.LayoutParams(btnBox, btnBox).apply {
+                rightMargin = UiTheme.dp(this@MainActivity, 6f)
             }
+            addView(muteIcon, FrameLayout.LayoutParams(glyphSz, glyphSz, Gravity.CENTER))
             setOnClickListener {
                 controller.toggleSoundMuted()
             }
         }
-        headerBar.addView(muteBtn)
+        headerBar.addView(muteBtnWrap)
 
-        themeBtn = TextView(this).apply {
-            text = "◐"
-            setTextSize(13f)
-            gravity = Gravity.CENTER
-            val h = UiTheme.dp(this@MainActivity, 9f)
-            val v = UiTheme.dp(this@MainActivity, 7f)
-            setPadding(h, v, h, v)
-            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
-                rightMargin = UiTheme.dp(this@MainActivity, 5f)
+        themeIcon = CozyIconView(this, CozyIconView.Kind.THEME)
+        themeBtnWrap = FrameLayout(this).apply {
+            layoutParams = LinearLayout.LayoutParams(btnBox, btnBox).apply {
+                rightMargin = UiTheme.dp(this@MainActivity, 6f)
             }
+            addView(themeIcon, FrameLayout.LayoutParams(glyphSz, glyphSz, Gravity.CENTER))
             setOnClickListener {
                 SoundEngine.playTap()
                 Dialogs.showThemePicker(this@MainActivity, controller, currentPalette())
             }
         }
-        headerBar.addView(themeBtn)
+        headerBar.addView(themeBtnWrap)
 
-        helpBtn = TextView(this).apply {
-            text = "?"
-            setTextSize(13f)
-            paint.isFakeBoldText = true
-            gravity = Gravity.CENTER
-            val h = UiTheme.dp(this@MainActivity, 10f)
-            val v = UiTheme.dp(this@MainActivity, 7f)
-            setPadding(h, v, h, v)
+        helpIcon = CozyIconView(this, CozyIconView.Kind.HELP)
+        helpBtnWrap = FrameLayout(this).apply {
+            layoutParams = LinearLayout.LayoutParams(btnBox, btnBox)
+            addView(helpIcon, FrameLayout.LayoutParams(glyphSz, glyphSz, Gravity.CENTER))
             setOnClickListener {
                 SoundEngine.playTap()
                 Dialogs.showHowToPlayModal(this@MainActivity, currentPalette())
             }
         }
-        headerBar.addView(helpBtn)
+        headerBar.addView(helpBtnWrap)
         mainCol.addView(headerBar, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
 
         // Tab Viewport
@@ -259,8 +280,8 @@ class MainActivity : Activity() {
             elevation = UiTheme.dp(this@MainActivity, 10f).toFloat()
         }
         val bLp = FrameLayout.LayoutParams(FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT).apply {
-            gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
-            topMargin = UiTheme.dp(this@MainActivity, 76f)
+            gravity = Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL
+            bottomMargin = UiTheme.dp(this@MainActivity, 82f)
         }
         rootFrame.addView(bannerPill, bLp)
 
@@ -351,7 +372,7 @@ class MainActivity : Activity() {
 
     private fun render(snap: GameSnapshot) {
         SoundEngine.muted = snap.soundMuted
-        muteBtn.text = if (snap.soundMuted) "🔇" else "🔊"
+        muteIcon.iconKind = if (snap.soundMuted) CozyIconView.Kind.SOUND_OFF else CozyIconView.Kind.SOUND_ON
 
         if (!isTabUnlocked(activeTab, snap)) {
             activeTab = Tab.HOME
@@ -365,10 +386,12 @@ class MainActivity : Activity() {
 
         val shownYpm = if (snap.partyRemainingMinutes > 0) snap.totalYieldPerMin * 2L else snap.totalYieldPerMin
         coinsText.text = "${GameMath.formatCompact(snap.coins)}c"
-        shardsText.text = "  •  ${snap.shards}s"
-        yieldText.text = if (snap.partyRemainingMinutes > 0) "  (+${GameMath.formatCompact(shownYpm)}/m 2×)" else "  (+${GameMath.formatCompact(shownYpm)}/m)"
-        staminaText.text = "  •  ⚡${snap.forageStamina}"
-        staminaText.setTextColor(if (snap.forageStamina > 0) p.positive else p.warning)
+        shardsText.text = "${snap.shards}s"
+        yieldText.text = if (snap.partyRemainingMinutes > 0) " (+${GameMath.formatCompact(shownYpm)}/m 2×)" else " (+${GameMath.formatCompact(shownYpm)}/m)"
+        staminaText.text = "${snap.forageStamina}"
+        val stColor = if (snap.forageStamina > 0) p.positive else p.warning
+        staminaText.setTextColor(stColor)
+        staminaIcon.tintColor = stColor
 
         habitatTab.visibility = if (activeTab == Tab.HOME) View.VISIBLE else View.GONE
         forageTab.visibility = if (activeTab == Tab.FORAGE) View.VISIBLE else View.GONE
@@ -404,7 +427,9 @@ class MainActivity : Activity() {
         headerBar.setBackgroundColor(p.bg)
         navBar.setBackgroundColor(p.surface)
         coinsText.setTextColor(p.coin)
+        coinIcon.tintColor = p.coin
         shardsText.setTextColor(p.shard)
+        shardIcon.tintColor = p.shard
         yieldText.setTextColor(p.textSecondary)
         (headerBar.findViewWithTag<TextView>("title"))?.setTextColor(p.textPrimary)
 
@@ -417,10 +442,11 @@ class MainActivity : Activity() {
             )
         }
 
-        for (btn in listOf(muteBtn, themeBtn, helpBtn)) {
-            btn.setTextColor(p.textPrimary)
-            btn.background = UiTheme.rippleBg(
-                p.surfaceHigh, UiTheme.dp(this, 14f).toFloat(),
+        val iconBtns = listOf(muteBtnWrap to muteIcon, themeBtnWrap to themeIcon, helpBtnWrap to helpIcon)
+        for ((wrap, ic) in iconBtns) {
+            ic.tintColor = p.textPrimary
+            wrap.background = UiTheme.rippleBg(
+                p.surfaceHigh, UiTheme.dp(this, 12f).toFloat(),
                 strokeColor = p.stroke,
                 strokeWidthPx = UiTheme.dp(this, 1f).coerceAtLeast(1)
             )
@@ -531,13 +557,18 @@ class MainActivity : Activity() {
                     canvas.drawPath(path, paint)
                 }
                 Tab.MARKET -> {
-                    // Coin & upward bar chart
                     rect.set(w * 0.18f, h * 0.18f, w * 0.82f, h * 0.82f)
-                    canvas.drawRoundRect(rect, s * 0.16f, s * 0.16f, paint)
+                    if (isSelectedTab) {
+                        paint.style = Paint.Style.FILL
+                        paint.color = UiTheme.withAlpha(tintColor, 55)
+                        canvas.drawRoundRect(rect, s * 0.18f, s * 0.18f, paint)
+                    }
+                    paint.color = tintColor
                     paint.style = Paint.Style.STROKE
-                    canvas.drawLine(w * 0.32f, h * 0.64f, w * 0.45f, h * 0.48f, paint)
-                    canvas.drawLine(w * 0.45f, h * 0.48f, w * 0.57f, h * 0.56f, paint)
-                    canvas.drawLine(w * 0.57f, h * 0.56f, w * 0.70f, h * 0.34f, paint)
+                    canvas.drawRoundRect(rect, s * 0.18f, s * 0.18f, paint)
+                    canvas.drawLine(w * 0.30f, h * 0.65f, w * 0.44f, h * 0.47f, paint)
+                    canvas.drawLine(w * 0.44f, h * 0.47f, w * 0.56f, h * 0.57f, paint)
+                    canvas.drawLine(w * 0.56f, h * 0.57f, w * 0.71f, h * 0.33f, paint)
                 }
                 Tab.PROGRESS -> {
                     // Crown / trophy badge

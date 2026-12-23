@@ -128,7 +128,7 @@ class HabitatTab(
             if (rep.baitFound > 0L) parts.add("+${rep.baitFound} Bait")
             banner.addView(UiTheme.label(context, "Your cats gathered ${parts.joinToString(" • ")} while away!", 13.5f, p.textPrimary, bold = true))
             banner.addView(
-                UiTheme.pillButton(context, "Claim Rewards", p.positive, 0xFF0A1412.toInt(), sizeSp = 13f) {
+                UiTheme.pillButton(context, "Claim Rewards", p.positive, UiTheme.onAccent(p), sizeSp = 13f) {
                     SoundEngine.playCoin()
                     UiTheme.celebrateHaptic(this)
                     controller.claimOfflineReward()
@@ -184,7 +184,7 @@ class HabitatTab(
                         context,
                         "2× Rush (${rushShards}s)",
                         if (canRush) p.shard else p.surfaceHigh,
-                        if (canRush) 0xFF100F1B.toInt() else p.textSecondary,
+                        if (canRush) UiTheme.onAccent(p) else p.textSecondary,
                         if (canRush) Color.TRANSPARENT else p.stroke,
                         11f
                     ) {
@@ -287,7 +287,7 @@ class HabitatTab(
                         context,
                         "${GameMath.formatCompact(expCost)}c",
                         if (snap.coins >= expCost) p.accent else p.surfaceHigh,
-                        if (snap.coins >= expCost) 0xFF100F1B.toInt() else p.textSecondary,
+                        if (snap.coins >= expCost) UiTheme.onAccent(p) else p.textSecondary,
                         if (snap.coins >= expCost) Color.TRANSPARENT else p.stroke,
                         11.5f
                     ) {
@@ -330,7 +330,7 @@ class HabitatTab(
                             context,
                             priceLabel,
                             if (canAfford) p.coin else p.surfaceHigh,
-                            if (canAfford) 0xFF100F1B.toInt() else p.textSecondary,
+                            if (canAfford) UiTheme.onAccent(p) else p.textSecondary,
                             if (canAfford) Color.TRANSPARENT else p.stroke,
                             11.5f
                         ) {
@@ -438,7 +438,7 @@ class HabitatTab(
                 card.addView(UiTheme.label(context, "Go Foraging!", 16f, p.textPrimary, bold = true))
                 card.addView(UiTheme.label(context, "Foraging is open! Guide your cat across the Sunlit Meadow to catch loot & Bait.", 12.5f, p.textSecondary))
                 card.addView(
-                    UiTheme.pillButton(context, "Open Forage Expedition →", p.positive, 0xFF0A1412.toInt(), sizeSp = 13f) {
+                    UiTheme.pillButton(context, "Open Forage Expedition →", p.positive, UiTheme.onAccent(p), sizeSp = 13f) {
                         SoundEngine.playTap()
                         onNavigateTab(1)
                     }.apply { layoutParams = UiTheme.marginTop(context, 8f) }
@@ -448,7 +448,7 @@ class HabitatTab(
                 card.addView(UiTheme.label(context, "Scout a New Friend", 16f, p.textPrimary, bold = true))
                 card.addView(UiTheme.label(context, "Open the Scout tab and spend a Bait Ticket to welcome a brand-new cat!", 12.5f, p.textSecondary))
                 card.addView(
-                    UiTheme.pillButton(context, "Open Scout Tab →", p.accent, 0xFF100F1B.toInt(), sizeSp = 13f) {
+                    UiTheme.pillButton(context, "Open Scout Tab →", p.accent, UiTheme.onAccent(p), sizeSp = 13f) {
                         SoundEngine.playTap()
                         onNavigateTab(2)
                     }.apply { layoutParams = UiTheme.marginTop(context, 8f) }

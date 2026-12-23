@@ -236,7 +236,7 @@ class MarketTab(
         tickHeaderTv?.text = if (EditionConfig.IS_PLAYTESTER) {
             "Tick #${snap.marketTick} • Fee ${GameMath.formatBps(snap.effectiveTaxBps)} burned • 3 AI Bot Archetypes active"
         } else {
-            "Live Exchange • Fee ${GameMath.formatBps(snap.effectiveTaxBps)}"
+            "Cozy Bazaar • Service Fee ${GameMath.formatBps(snap.effectiveTaxBps)}"
         }
 
         if (subTab == SubTab.COMMODITIES) {
@@ -294,7 +294,7 @@ class MarketTab(
 
         feedCardView?.let { feedCard ->
             feedCard.removeAllViews()
-            val feedTitle = if (EditionConfig.IS_PLAYTESTER) "SIMULATED EXCHANGE TAPE" else "RECENT MARKET TRADES"
+            val feedTitle = if (EditionConfig.IS_PLAYTESTER) "SIMULATED EXCHANGE TAPE" else "RECENT BAZAAR TRADES"
             feedCard.addView(UiTheme.label(context, feedTitle, 10.5f, p.textSecondary, bold = true))
             snap.recentEvents.take(6).forEach { ev ->
                 val row = LinearLayout(context).apply {
@@ -357,7 +357,7 @@ class MarketTab(
                     controller.cancelListing(lst.id)
                 })
             } else {
-                row.addView(UiTheme.pillButton(context, "${GameMath.formatCompact(lst.priceCoins)}c", p.accent, 0xFF100F1B.toInt(), sizeSp = 11.5f) {
+                row.addView(UiTheme.pillButton(context, "${GameMath.formatCompact(lst.priceCoins)}c", p.accent, UiTheme.onAccent(p), sizeSp = 11.5f) {
                     controller.buyListing(lst.id) { UiTheme.celebrateHaptic(this) }
                 })
             }
@@ -368,7 +368,7 @@ class MarketTab(
 
     private fun buildBountiesStructure(snap: GameSnapshot, p: Palette) {
         content.addView(
-            UiTheme.pillButton(context, "+ Post Trait Bounty (Auto-Match)", p.accent, 0xFF100F1B.toInt()) {
+            UiTheme.pillButton(context, "+ Post Trait Bounty (Auto-Match)", p.accent, UiTheme.onAccent(p)) {
                 Dialogs.showCreateBountyDialog(context, controller, p)
             }.apply { layoutParams = UiTheme.marginTop(context, 10f) }
         )

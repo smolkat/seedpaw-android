@@ -1,10 +1,13 @@
 package com.smolkat.seedpaw.ui
 
 import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.graphics.Canvas
 import android.graphics.LinearGradient
 import android.graphics.Paint
 import android.graphics.Path
+import android.graphics.Rect
 import android.graphics.RectF
 import android.graphics.Shader
 import android.os.SystemClock
@@ -12,6 +15,7 @@ import android.view.HapticFeedbackConstants
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewConfiguration
+import com.smolkat.seedpaw.R
 import com.smolkat.seedpaw.core.CatEntity
 import com.smolkat.seedpaw.core.FoodTier
 import com.smolkat.seedpaw.core.SanctuaryRoom
@@ -65,6 +69,11 @@ class HabitatCanvasView(context: Context) : View(context) {
     private var cachedWallGrad: LinearGradient? = null
     private var cachedGradW = 0f
     private var cachedGradH = 0f
+    private var cachedRoomBmp: Bitmap? = null
+    private var cachedRoomKey: SanctuaryRoom? = null
+    private val bmpSrcRect = Rect()
+    private val bmpDstRect = RectF()
+    private val bmpPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
 
     private data class CatHitbox(val cat: CatEntity, val cx: Float, val cy: Float, val r: Float)
     private data class FloatingPopup(val normX: Float, val normY: Float, val text: String, val color: Int, val bornMs: Long)
@@ -165,6 +174,19 @@ class HabitatCanvasView(context: Context) : View(context) {
         return super.onTouchEvent(event)
     }
 
+    private fun ensureRoomBitmap(): Bitmap? {
+        if (cachedRoomKey == roomTheme && cachedRoomBmp != null) return cachedRoomBmp
+        val resId = when (roomTheme) {
+            SanctuaryRoom.COZY_COTTAGE -> R.drawable.room_cottage
+            SanctuaryRoom.GARDEN_SUNROOM -> R.drawable.room_sunroom
+            SanctuaryRoom.STARLIGHT_LOFT -> R.drawable.room_loft
+            SanctuaryRoom.ASTRAL_PALACE -> R.drawable.room_palace
+        }
+        cachedRoomBmp = runCatching { BitmapFactory.decodeResource(resources, resId) }.getOrNull()
+        cachedRoomKey = roomTheme
+        return cachedRoomBmp
+    }
+
     override fun onDraw(canvas: Canvas) {
         super.onDraw(canvas)
         val w = width.toFloat()
@@ -182,195 +204,185 @@ class HabitatCanvasView(context: Context) : View(context) {
         canvas.save()
         canvas.clipPath(path)
 
-        // Wall & floor palette driven by SanctuaryRoom theme
-        val wallTop = when (roomTheme) {
-            SanctuaryRoom.COZY_COTTAGE -> p.roomWall
-            SanctuaryRoom.GARDEN_SUNROOM -> if (p.isLight) 0xFFE6F4EA.toInt() else 0xFF122620.toInt()
-            SanctuaryRoom.STARLIGHT_LOFT -> if (p.isLight) 0xFFE8EAFE.toInt() else 0xFF111834.toInt()
-            SanctuaryRoom.ASTRAL_PALACE -> if (p.isLight) 0xFFF3E8FF.toInt() else 0xFF1F1235.toInt()
-        }
-        val wallBot = when (roomTheme) {
-            SanctuaryRoom.COZY_COTTAGE -> UiTheme.withAlpha(p.surfaceHigh, 255)
-            SanctuaryRoom.GARDEN_SUNROOM -> if (p.isLight) 0xFFD2EAD9.toInt() else 0xFF1A352D.toInt()
-            SanctuaryRoom.STARLIGHT_LOFT -> if (p.isLight) 0xFFD7DBFA.toInt() else 0xFF1B234A.toInt()
-            SanctuaryRoom.ASTRAL_PALACE -> if (p.isLight) 0xFFE7D3FF.toInt() else 0xFF2D1A4D.toInt()
-        }
-        val floorColor = when (roomTheme) {
-            SanctuaryRoom.COZY_COTTAGE -> p.roomFloor
-            SanctuaryRoom.GARDEN_SUNROOM -> if (p.isLight) 0xFFD5E0C5.toInt() else 0xFF17271E.toInt()
-            SanctuaryRoom.STARLIGHT_LOFT -> if (p.isLight) 0xFFD4D7EC.toInt() else 0xFF151930.toInt()
-            SanctuaryRoom.ASTRAL_PALACE -> if (p.isLight) 0xFFE2D4F4.toInt() else 0xFF20153A.toInt()
+        // 1. Hand-painted watercolor Sanctuary Room backdrop
+        val bmp = ensureRoomBitmap()
+        if (bmp != null) {
+            val bw = bmp.width.toFloat()
+            val bh = bmp.height.toFloat()
+            val viewRatio = w / h
+            val bmpRatio = bw / bh
+            if (bmpRatio > viewRatio) {
+                val cropW = bh * viewRatio
+                val left = ((bw - cropW) * 0.5f).toInt()
+                bmpSrcRect.set(left, 0, (left + cropW).toInt(), bh.toInt())
+            } else {
+                val cropH = bw / viewRatio
+                val top = ((bh - cropH) * 0.5f).toInt()
+                bmpSrcRect.set(0, top, bw.toInt(), (top + cropH).toInt())
+            }
+            bmpDstRect.set(0f, 0f, w, h)
+            canvas.drawBitmap(bmp, bmpSrcRect, bmpDstRect, bmpPaint)
+
+            // Soft evening tint when user switches to dark/midnight modes
+            if (!p.isLight) {
+                paint.style = Paint.Style.FILL
+                paint.color = UiTheme.withAlpha(0xFF161024.toInt(), 92)
+                canvas.drawRect(0f, 0f, w, h, paint)
+            }
+        } else {
+            paint.style = Paint.Style.FILL
+            paint.color = p.roomWall
+            canvas.drawRect(0f, 0f, w, h, paint)
         }
 
-        // Wall background gradient (cached across frames)
-        if (cachedWallGrad == null || cachedGradW != w || cachedGradH != h) {
-            cachedGradW = w
-            cachedGradH = h
-            cachedWallGrad = LinearGradient(
-                0f, 0f, 0f, h * 0.65f,
-                wallTop, wallBot,
-                Shader.TileMode.CLAMP
-            )
+        // Subtle ambient stardust for Astral Palace / Starlight Loft
+        if (roomTheme == SanctuaryRoom.ASTRAL_PALACE || roomTheme == SanctuaryRoom.STARLIGHT_LOFT) {
+            paint.style = Paint.Style.FILL
+            paint.color = UiTheme.withAlpha(0xFFFFF3C4.toInt(), 165)
+            for (i in 0..5) {
+                val sx = w * (0.14f + i * 0.14f)
+                val sy = h * (0.12f + ((timeSec * 0.14f + i * 0.18f) % 0.42f))
+                canvas.drawCircle(sx, sy, 2.8f + (i % 2), paint)
+            }
         }
+
+        // 2. Cozy Illustrated Furniture Props (grounded with shadows!)
         paint.style = Paint.Style.FILL
-        paint.shader = cachedWallGrad
-        canvas.drawRect(0f, 0f, w, h * 0.64f, paint)
-        paint.shader = null
-
-        // Theme-specific sanctuary architectural accents
-        when (roomTheme) {
-            SanctuaryRoom.COZY_COTTAGE -> Unit
-            SanctuaryRoom.GARDEN_SUNROOM -> {
-                paint.color = UiTheme.withAlpha(0xFF34D399.toInt(), 95)
-                for (i in 0..5) {
-                    val lx = w * (0.08f + i * 0.165f)
-                    val sway = sin(timeSec * 1.4f + i) * 3f
-                    canvas.drawOval(lx - 14f + sway, 4f, lx + 14f + sway, 32f, paint)
-                }
-            }
-            SanctuaryRoom.STARLIGHT_LOFT -> {
-                paint.color = UiTheme.withAlpha(0xFFFDE68A.toInt(), 180)
-                for (i in 0..6) {
-                    val lx = w * (0.08f + i * 0.14f)
-                    val ly = 14f + sin(i * 1.1f) * 8f
-                    canvas.drawCircle(lx, ly, if (((timeSec * 2 + i).toInt() % 3) == 0) 4.2f else 2.8f, paint)
-                }
-            }
-            SanctuaryRoom.ASTRAL_PALACE -> {
-                strokePaint.color = UiTheme.withAlpha(0xFFFBBF24.toInt(), 80)
-                strokePaint.strokeWidth = UiTheme.dp(context, 2f).toFloat()
-                scratchRect.set(w * 0.18f, h * 0.05f, w * 0.82f, h * 0.90f)
-                canvas.drawArc(scratchRect, 180f, 180f, false, strokePaint)
-                paint.color = UiTheme.withAlpha(0xFFE9D5FF.toInt(), 170)
-                for (i in 0..5) {
-                    val sx = w * (0.14f + i * 0.14f)
-                    val sy = h * (0.12f + ((timeSec * 0.15f + i * 0.19f) % 0.42f))
-                    canvas.drawCircle(sx, sy, 3.2f, paint)
-                }
-            }
-        }
-
-        // Floor plank area
-        paint.color = floorColor
-        canvas.drawRect(0f, h * 0.62f, w, h, paint)
-        strokePaint.color = UiTheme.withAlpha(p.stroke, 120)
-        strokePaint.strokeWidth = UiTheme.dp(context, 1f).toFloat()
-        canvas.drawLine(0f, h * 0.62f, w, h * 0.62f, strokePaint)
-        canvas.drawLine(0f, h * 0.80f, w, h * 0.80f, strokePaint)
-
-        // Arched cozy window
-        val winW = w * 0.28f
-        val winH = h * 0.42f
-        val winL = w * 0.36f
-        val winT = h * 0.08f
-        paint.color = if (p.isLight) 0xFFFFF7ED.toInt() else 0xFF1D2748.toInt()
-        rect.set(winL, winT, winL + winW, winT + winH)
-        canvas.drawRoundRect(rect, winW * 0.48f, winW * 0.48f, paint)
-        paint.color = if (p.isLight) 0xFFFDE68A.toInt() else 0xFFFEF3C7.toInt()
-        canvas.drawCircle(winL + winW * 0.68f, winT + winH * 0.30f, winW * 0.14f, paint)
-        if (!p.isLight) {
-            paint.color = UiTheme.withAlpha(0xFFFFFFFF.toInt(), (130 + 90 * sin(timeSec * 2.2f)).toInt())
-            canvas.drawCircle(winL + winW * 0.30f, winT + winH * 0.34f, 3f, paint)
-            canvas.drawCircle(winL + winW * 0.44f, winT + winH * 0.60f, 2.2f, paint)
-        }
-        strokePaint.color = p.stroke
-        strokePaint.strokeWidth = UiTheme.dp(context, 2f).toFloat()
-        canvas.drawRoundRect(rect, winW * 0.48f, winW * 0.48f, strokePaint)
-        canvas.drawLine(winL + winW / 2f, winT, winL + winW / 2f, winT + winH, strokePaint)
-        canvas.drawLine(winL, winT + winH * 0.54f, winL + winW, winT + winH * 0.54f, strokePaint)
-
-        // Rug under cats
-        paint.color = UiTheme.withAlpha(p.accent, if (p.isLight) 42 else 48)
-        rect.set(w * 0.10f, h * 0.67f, w * 0.90f, h * 0.94f)
-        canvas.drawOval(rect, paint)
-
-        // Furniture props based on owned toys
         if (ownedToys.contains(ToyItem.SCRATCH_TOWER)) {
-            paint.color = 0xFF8B6F52.toInt()
-            canvas.drawRect(w * 0.08f, h * 0.36f, w * 0.15f, h * 0.66f, paint)
-            paint.color = 0xFFD6C0A8.toInt()
-            tmpRect.set(w * 0.04f, h * 0.33f, w * 0.19f, h * 0.39f)
-            canvas.drawRoundRect(tmpRect, 8f, 8f, paint)
+            paint.color = UiTheme.withAlpha(0xFF2B1D16.toInt(), 50)
+            tmpRect.set(w * 0.04f, h * 0.72f, w * 0.20f, h * 0.78f)
+            canvas.drawOval(tmpRect, paint)
+            paint.color = 0xFFB8926A.toInt()
+            tmpRect.set(w * 0.09f, h * 0.44f, w * 0.15f, h * 0.75f)
+            canvas.drawRoundRect(tmpRect, 6f, 6f, paint)
+            strokePaint.color = 0xFF94704D.toInt()
+            strokePaint.strokeWidth = 2.5f
+            for (rStep in 0..5) {
+                val ry = h * (0.48f + rStep * 0.043f)
+                canvas.drawLine(w * 0.09f, ry, w * 0.15f, ry + 5f, strokePaint)
+            }
+            paint.color = 0xFFF5E6D3.toInt()
+            tmpRect.set(w * 0.04f, h * 0.40f, w * 0.20f, h * 0.47f)
+            canvas.drawRoundRect(tmpRect, 12f, 12f, paint)
+            strokePaint.color = 0xFFC5A98B.toInt()
+            strokePaint.strokeWidth = 2f
+            canvas.drawRoundRect(tmpRect, 12f, 12f, strokePaint)
+            // Dangling gold bell charm
+            paint.color = 0xFFFBBF24.toInt()
+            canvas.drawCircle(w * 0.17f, h * 0.51f, 5f, paint)
         }
         if (ownedToys.contains(ToyItem.CARDBOARD_FORT)) {
-            paint.color = 0xFFC29B6D.toInt()
-            tmpRect.set(w * 0.78f, h * 0.44f, w * 0.94f, h * 0.66f)
-            canvas.drawRoundRect(tmpRect, 10f, 10f, paint)
-            paint.color = 0xFF3E2F23.toInt()
-            tmpRect.set(w * 0.82f, h * 0.53f, w * 0.90f, h * 0.66f)
-            canvas.drawRoundRect(tmpRect, 14f, 14f, paint)
+            paint.color = UiTheme.withAlpha(0xFF2B1D16.toInt(), 50)
+            tmpRect.set(w * 0.77f, h * 0.72f, w * 0.96f, h * 0.78f)
+            canvas.drawOval(tmpRect, paint)
+            paint.color = 0xFFCFA77B.toInt()
+            tmpRect.set(w * 0.79f, h * 0.52f, w * 0.94f, h * 0.75f)
+            canvas.drawRoundRect(tmpRect, 12f, 12f, paint)
+            strokePaint.color = 0xFF8C6542.toInt()
+            strokePaint.strokeWidth = 2f
+            canvas.drawRoundRect(tmpRect, 12f, 12f, strokePaint)
+            paint.color = 0xFF4A3528.toInt()
+            tmpRect.set(w * 0.83f, h * 0.61f, w * 0.90f, h * 0.75f)
+            canvas.drawRoundRect(tmpRect, 16f, 16f, paint)
         }
         if (ownedToys.contains(ToyItem.MOON_HAMMOCK)) {
-            strokePaint.color = 0xFF818CF8.toInt()
-            strokePaint.strokeWidth = 6f
+            strokePaint.color = 0xFF8B5CF6.toInt()
+            strokePaint.strokeWidth = UiTheme.dp(context, 4f).toFloat()
             path.reset()
             path.moveTo(w * 0.72f, h * 0.18f)
             path.quadTo(w * 0.83f, h * 0.34f, w * 0.94f, h * 0.18f)
             canvas.drawPath(path, strokePaint)
+            paint.color = 0xFFFDE68A.toInt()
+            canvas.drawCircle(w * 0.83f, h * 0.28f, 4f, paint)
         }
         if (ownedToys.contains(ToyItem.STAR_FOUNTAIN)) {
+            paint.color = 0xFFE2E8F0.toInt()
+            tmpRect.set(w * 0.19f, h * 0.62f, w * 0.31f, h * 0.70f)
+            canvas.drawOval(tmpRect, paint)
             paint.color = 0xFF38BDF8.toInt()
-            tmpRect.set(w * 0.18f, h * 0.58f, w * 0.30f, h * 0.66f)
+            tmpRect.set(w * 0.21f, h * 0.635f, w * 0.29f, h * 0.685f)
             canvas.drawOval(tmpRect, paint)
             val ripple = (timeSec * 2f) % 1f
-            strokePaint.color = UiTheme.withAlpha(0xFFFFFFFF.toInt(), ((1f - ripple) * 160).toInt())
+            strokePaint.color = UiTheme.withAlpha(0xFFFFFFFF.toInt(), ((1f - ripple) * 180).toInt())
             strokePaint.strokeWidth = 2f
-            canvas.drawCircle(w * 0.24f, h * 0.61f, 6f + ripple * 16f, strokePaint)
+            canvas.drawCircle(w * 0.25f, h * 0.66f, 5f + ripple * 14f, strokePaint)
         }
 
-        // Food Bowl at bottom center
+        // 3. Detailed Ceramic Food Bowl at center front
         val bowlX = w * 0.50f
-        val bowlY = h * 0.83f
-        val bowlW = w * 0.15f
-        paint.color = p.surface
-        tmpRect.set(bowlX - bowlW / 2f, bowlY - 12f, bowlX + bowlW / 2f, bowlY + 18f)
+        val bowlY = h * 0.86f
+        val bowlW = w * 0.16f
+        paint.color = UiTheme.withAlpha(0xFF2B1D16.toInt(), 65)
+        tmpRect.set(bowlX - bowlW * 0.54f, bowlY - 6f, bowlX + bowlW * 0.54f, bowlY + 20f)
         canvas.drawOval(tmpRect, paint)
-        bowlHitRect.set(bowlX - bowlW * 0.85f, bowlY - 26f, bowlX + bowlW * 0.85f, bowlY + 28f)
+        paint.color = 0xFFFFFDF8.toInt()
+        tmpRect.set(bowlX - bowlW * 0.50f, bowlY - 12f, bowlX + bowlW * 0.50f, bowlY + 16f)
+        canvas.drawOval(tmpRect, paint)
+        strokePaint.color = 0xFFC7B29F.toInt()
+        strokePaint.strokeWidth = 2f
+        canvas.drawOval(tmpRect, strokePaint)
         activeFood?.let { food ->
             paint.color = food.colorArgb
-            tmpRect.set(bowlX - bowlW * 0.38f, bowlY - 8f, bowlX + bowlW * 0.38f, bowlY + 8f)
+            tmpRect.set(bowlX - bowlW * 0.36f, bowlY - 7f, bowlX + bowlW * 0.36f, bowlY + 8f)
             canvas.drawOval(tmpRect, paint)
+            // Tiny kibble/fish highlights + warm aroma mote
+            paint.color = UiTheme.withAlpha(0xFFFFF8E1.toInt(), 180)
+            canvas.drawCircle(bowlX - bowlW * 0.14f, bowlY - 1f, 3.2f, paint)
+            canvas.drawCircle(bowlX + bowlW * 0.12f, bowlY + 1f, 2.8f, paint)
+            val wisp = (timeSec * 0.8f) % 1f
+            paint.color = UiTheme.withAlpha(0xFFFFFFFF.toInt(), ((1f - wisp) * 140).toInt())
+            canvas.drawCircle(bowlX + sin(wisp * 6f) * 6f, bowlY - 14f - wisp * 18f, 3f, paint)
         }
+        bowlHitRect.set(bowlX - bowlW * 0.85f, bowlY - 26f, bowlX + bowlW * 0.85f, bowlY + 28f)
 
-        // Yarn Ball toy
+        // Yarn Ball toy with stitched thread curves
         if (ownedToys.contains(ToyItem.YARN_BALL)) {
-            val roll = sin(timeSec * 1.6f) * 8f
-            paint.color = 0xFFF472B6.toInt()
-            canvas.drawCircle(w * 0.14f + roll, h * 0.82f, h * 0.055f, paint)
+            val roll = sin(timeSec * 1.6f) * 7f
+            val yx = w * 0.15f + roll
+            val yy = h * 0.84f
+            val yr = h * 0.055f
+            paint.color = UiTheme.withAlpha(0xFF2B1D16.toInt(), 55)
+            canvas.drawOval(yx - yr, yy + yr * 0.65f, yx + yr, yy + yr * 1.15f, paint)
+            paint.color = 0xFFE56B8B.toInt()
+            canvas.drawCircle(yx, yy, yr, paint)
+            strokePaint.color = 0xFFFBCFE8.toInt()
+            strokePaint.strokeWidth = 2f
+            canvas.drawArc(yx - yr * 0.7f, yy - yr * 0.7f, yx + yr * 0.7f, yy + yr * 0.7f, -40f, 130f, false, strokePaint)
+            canvas.drawArc(yx - yr * 0.8f, yy - yr * 0.5f, yx + yr * 0.8f, yy + yr * 0.9f, 150f, 110f, false, strokePaint)
         }
 
-        // Scale visible diorama cats from 3 (starter) up to 6 as toys are unlocked!
+        // 4. Scale visible diorama cats seated cleanly on the watercolor floor/rug
         val visibleLimit = (3 + (ownedToys.size - 1).coerceAtLeast(0)).coerceIn(3, 6)
         val showCats = visitingCats.filter { !it.isListed && !it.isSandbox && it.inHabitat }.take(visibleLimit)
         val slots = when (showCats.size) {
             0 -> emptyList()
-            1 -> listOf(Triple(0.50f, 0.58f, 0.24f))
-            2 -> listOf(Triple(0.32f, 0.58f, 0.22f), Triple(0.68f, 0.58f, 0.22f))
+            1 -> listOf(Triple(0.50f, 0.70f, 0.23f))
+            2 -> listOf(Triple(0.35f, 0.71f, 0.21f), Triple(0.65f, 0.71f, 0.21f))
             3 -> listOf(
-                Triple(0.24f, 0.60f, 0.20f),
-                Triple(0.50f, 0.52f, 0.22f),
-                Triple(0.76f, 0.60f, 0.20f)
+                Triple(0.28f, 0.72f, 0.19f),
+                Triple(0.50f, 0.67f, 0.21f),
+                Triple(0.72f, 0.72f, 0.19f)
             )
             4 -> listOf(
-                Triple(0.22f, 0.60f, 0.19f),
-                Triple(0.42f, 0.50f, 0.20f),
-                Triple(0.62f, 0.56f, 0.19f),
-                Triple(0.82f, 0.62f, 0.18f)
+                Triple(0.24f, 0.73f, 0.18f),
+                Triple(0.42f, 0.66f, 0.19f),
+                Triple(0.60f, 0.69f, 0.18f),
+                Triple(0.78f, 0.74f, 0.17f)
             )
             5 -> listOf(
-                Triple(0.14f, 0.30f, 0.15f),
-                Triple(0.26f, 0.62f, 0.18f),
-                Triple(0.50f, 0.52f, 0.20f),
-                Triple(0.70f, 0.60f, 0.18f),
-                Triple(0.85f, 0.42f, 0.16f)
+                Triple(0.12f, 0.34f, 0.15f),
+                Triple(0.29f, 0.73f, 0.18f),
+                Triple(0.50f, 0.66f, 0.19f),
+                Triple(0.70f, 0.72f, 0.18f),
+                Triple(0.86f, 0.46f, 0.15f)
             )
             else -> listOf(
-                Triple(0.13f, 0.28f, 0.15f),
-                Triple(0.83f, 0.24f, 0.15f),
-                Triple(0.24f, 0.62f, 0.18f),
-                Triple(0.47f, 0.52f, 0.19f),
-                Triple(0.68f, 0.60f, 0.18f),
-                Triple(0.86f, 0.58f, 0.16f)
+                Triple(0.12f, 0.34f, 0.15f),
+                Triple(0.83f, 0.26f, 0.14f),
+                Triple(0.27f, 0.73f, 0.18f),
+                Triple(0.48f, 0.66f, 0.19f),
+                Triple(0.68f, 0.72f, 0.18f),
+                Triple(0.86f, 0.70f, 0.16f)
             )
         }
 
@@ -378,12 +390,16 @@ class HabitatCanvasView(context: Context) : View(context) {
         val unit = minOf(w, h)
         showCats.forEachIndexed { idx, cat ->
             val (fx, fy, fr) = slots[idx]
-            val wander = if (fy >= 0.48f) sin(timeSec * 0.65f + idx * 1.9f) * w * 0.022f else 0f
+            val wander = if (fy >= 0.60f) sin(timeSec * 0.65f + idx * 1.9f) * w * 0.020f else 0f
             val cx = w * fx + wander
             val cy = h * fy
             val rad = unit * fr
             val elapsedPet = if (petCatId == cat.id) (nowMs - petStartMs) else -1L
             val pet01 = if (elapsedPet in 0L..520L) elapsedPet / 520f else 0f
+            // Ground contact shadow beneath each cat
+            paint.style = Paint.Style.FILL
+            paint.color = UiTheme.withAlpha(0xFF2B1D16.toInt(), 58)
+            canvas.drawOval(cx - rad * 0.72f, cy + rad * 0.50f, cx + rad * 0.72f, cy + rad * 0.88f, paint)
             catHitboxes.add(CatHitbox(cat, cx, cy, rad))
             CatCanvasView.drawCat(
                 canvas = canvas,
@@ -420,7 +436,7 @@ class HabitatCanvasView(context: Context) : View(context) {
             }
         }
 
-        // Tactile floating popups (+Coins / +XP)
+        // Tactile floating popups (+Coins / +XP) with warm shadow outline
         textPaint.textSize = UiTheme.dp(context, 13.5f).toFloat()
         val popIt = popups.iterator()
         while (popIt.hasNext()) {
@@ -431,13 +447,13 @@ class HabitatCanvasView(context: Context) : View(context) {
                 continue
             }
             val prog = age / 1100f
-            textPaint.color = UiTheme.withAlpha(pop.color, ((1f - prog) * 255f).toInt().coerceIn(0, 255))
-            canvas.drawText(
-                pop.text,
-                w * pop.normX,
-                h * pop.normY - prog * UiTheme.dp(context, 34f),
-                textPaint
-            )
+            val alpha = ((1f - prog) * 255f).toInt().coerceIn(0, 255)
+            val px = w * pop.normX
+            val py = h * pop.normY - prog * UiTheme.dp(context, 34f)
+            textPaint.color = UiTheme.withAlpha(0xFF2B1D16.toInt(), alpha)
+            canvas.drawText(pop.text, px + 1.5f, py + 1.5f, textPaint)
+            textPaint.color = UiTheme.withAlpha(pop.color, alpha)
+            canvas.drawText(pop.text, px, py, textPaint)
         }
 
         canvas.restore()

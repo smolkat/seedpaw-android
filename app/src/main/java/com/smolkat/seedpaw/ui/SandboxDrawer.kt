@@ -79,7 +79,7 @@ object SandboxDrawer {
             for (j in 0..2) {
                 val r = rarities[i + j]
                 row.addView(
-                    UiTheme.pillButton(context, r.displayName.take(5), p.surfaceHigh, r.colorArgb, r.colorArgb, 11f) {
+                    UiTheme.pillButton(context, r.displayName, p.surfaceHigh, r.colorArgb, r.colorArgb, 10.5f, compact = true) {
                         controller.mintRarityPlaytest(r)
                         dialog.dismiss()
                     },
@@ -116,7 +116,7 @@ object SandboxDrawer {
             orientation = LinearLayout.HORIZONTAL
             layoutParams = UiTheme.marginTop(context, 6f)
         }
-        skillQaRow.addView(UiTheme.pillButton(context, "+2 All Skills", p.accent, 0xFF100F1B.toInt(), sizeSp = 11f) {
+        skillQaRow.addView(UiTheme.pillButton(context, "+2 All Skills", p.accent, UiTheme.onAccent(p), sizeSp = 11f) {
             controller.boostAllSkillsPlaytest(2)
             dialog.dismiss()
         }, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply { rightMargin = UiTheme.dp(context, 4f) })
@@ -139,7 +139,7 @@ object SandboxDrawer {
             controller.fastForwardMarket(1, label = "Advanced market +1 tick")
             dialog.dismiss()
         }, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply { rightMargin = UiTheme.dp(context, 4f) })
-        warpRow.addView(UiTheme.pillButton(context, "+24h Warp", p.accent, 0xFF100F1B.toInt(), sizeSp = 11.5f) {
+        warpRow.addView(UiTheme.pillButton(context, "+24h Warp", p.accent, UiTheme.onAccent(p), sizeSp = 11.5f) {
             controller.fastForwardMarket(24, label = "Fast-forwarded market +24 ticks")
             dialog.dismiss()
         }, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply { leftMargin = UiTheme.dp(context, 4f) })

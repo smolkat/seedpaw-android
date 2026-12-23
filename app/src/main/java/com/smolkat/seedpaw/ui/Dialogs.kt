@@ -3,16 +3,19 @@ package com.smolkat.seedpaw.ui
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
+import android.graphics.BitmapFactory
 import android.text.Editable
 import android.text.InputType
 import android.text.TextWatcher
 import android.view.Gravity
 import android.widget.EditText
+import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ProgressBar
 import android.widget.TextView
 import android.widget.Toast
 import com.smolkat.seedpaw.EditionConfig
+import com.smolkat.seedpaw.R
 import com.smolkat.seedpaw.core.CatEntity
 import com.smolkat.seedpaw.core.CatGenerator
 import com.smolkat.seedpaw.core.CoatPattern
@@ -172,15 +175,37 @@ object Dialogs {
 
     fun showHowToPlayModal(context: Context, p: Palette) {
         val root = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
-        root.addView(UiTheme.label(context, "HOW TO PLAY SEEDPAW", 18f, p.textPrimary, bold = true))
+        val head = LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        val mascot = runCatching { BitmapFactory.decodeResource(context.resources, R.drawable.ic_mascot_cozy) }.getOrNull()
+        if (mascot != null) {
+            head.addView(ImageView(context).apply {
+                setImageBitmap(mascot)
+                scaleType = ImageView.ScaleType.CENTER_CROP
+                layoutParams = LinearLayout.LayoutParams(UiTheme.dp(context, 56f), UiTheme.dp(context, 56f)).apply {
+                    rightMargin = UiTheme.dp(context, 12f)
+                }
+            })
+        }
+        val titleCol = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+        }
+        titleCol.addView(UiTheme.label(context, "WELCOME TO SEEDPAW", 17.5f, p.textPrimary, bold = true))
+        titleCol.addView(UiTheme.label(context, "A cozy pocket cat sanctuary & RPG", 12f, p.textSecondary))
+        head.addView(titleCol)
+        root.addView(head)
+
         val tips = listOf(
-            "1. Cozy Habitat & Purr Hearts" to "Active cats earn Coins every minute. Tap cats in the room when Purr Hearts (♥) are charged for bonus Coins & Bait!",
-            "2. Harmony & Food Bowls" to "Keep Food Bowls full (+25% yield) and place cats with different coat patterns for up to +20% Harmony Bonus. Trigger Catnip Rush for 2× Coins!",
-            "3. Scout & Sanctuary Fusion" to "Scout new cats with Coins or Bait. Use Auto-Pick 3 on the Scout tab to fuse 3 matching cats into a higher rarity.",
-            "4. Live Exchange & Catdex" to "Trade Bait, Shards & Catalysts, or fulfill Collector Bounties. Catdex stamps grant permanent +1.5% yield even after trading or fusing!"
+            "1. Cozy Sanctuary & Purr Hearts" to "Pet cats in your Sanctuary room when Purr Hearts (♥) are full for Coins, Bait & Caretaking XP. Caretaking unlocks gorgeous new Room themes!",
+            "2. Food Bowls & Forage Stamina" to "Keep Food Bowls stocked to gain +25% idle Coin yield and recharge ⚡ Stamina for Forage Expeditions.",
+            "3. Playable Forage Expeditions" to "Guide your lead cat across unlocked Biomes, catching Catnip, Berries & Fireflies in streaks for Loot, Foraging XP & Stray encounters.",
+            "4. Harmony Altar, Bazaar & Catdex" to "Scout new companions, merge 3 matching cats at the Harmony Altar, trade goods in the Bazaar, and stamp your permanent Catdex!"
         )
         tips.forEach { (title, body) ->
-            val c = UiTheme.card(context, p, 12f, high = true).apply { layoutParams = UiTheme.marginTop(context, 8f) }
+            val c = UiTheme.card(context, p, 14f, high = true).apply { layoutParams = UiTheme.marginTop(context, 8f) }
             c.addView(UiTheme.label(context, title, 13f, p.accent, bold = true))
             c.addView(UiTheme.label(context, body, 11.5f, p.textSecondary).apply { layoutParams = UiTheme.marginTop(context, 2f) })
             root.addView(c)
@@ -289,7 +314,7 @@ object Dialogs {
             })
 
             priceRow.addView(priceInput, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
-            priceRow.addView(UiTheme.pillButton(context, "List on Market", p.accent, 0xFF100F1B.toInt()) {
+            priceRow.addView(UiTheme.pillButton(context, "List on Market", p.accent, UiTheme.onAccent(p)) {
                 val price = priceInput.text.toString().toLongOrNull() ?: fairVal
                 controller.listCat(cat.id, price) { dialog.dismiss() }
             }.apply {
@@ -437,7 +462,7 @@ object Dialogs {
         root.addView(previewLabel)
 
         val dialog = UiTheme.themedDialog(context, p, root, closeText = "Cancel")
-        root.addView(UiTheme.pillButton(context, "Submit Order", p.accent, 0xFF100F1B.toInt()) {
+        root.addView(UiTheme.pillButton(context, "Submit Order", p.accent, UiTheme.onAccent(p)) {
             val price = priceInput.text.toString().toLongOrNull() ?: refPrice
             val qty = qtyInput.text.toString().toLongOrNull() ?: 1L
             controller.placeCommodityOrder(commodity, side, price, qty) { fill ->
@@ -530,7 +555,7 @@ object Dialogs {
         root.addView(offerInput)
 
         val dialog = UiTheme.themedDialog(context, p, root, closeText = "Cancel")
-        root.addView(UiTheme.pillButton(context, "Escrow & Post Bounty", p.accent, 0xFF100F1B.toInt()) {
+        root.addView(UiTheme.pillButton(context, "Escrow & Post Bounty", p.accent, UiTheme.onAccent(p)) {
             val minY = minYieldInput.text.toString().toLongOrNull() ?: 1L
             val offer = offerInput.text.toString().toLongOrNull() ?: 60L
             controller.postBounty(selectedRarity, selectedPattern, minY, offer) { dialog.dismiss() }
@@ -641,7 +666,7 @@ object Dialogs {
 
         val dialog = UiTheme.themedDialog(context, p, root, closeText = "Close")
         if (allowImport && EditionConfig.IS_PLAYTESTER) {
-            btnRow.addView(UiTheme.pillButton(context, "Sandbox Clone", p.accent, 0xFF100F1B.toInt()) {
+            btnRow.addView(UiTheme.pillButton(context, "Sandbox Clone", p.accent, UiTheme.onAccent(p)) {
                 controller.importSeedSandbox(input.text.toString()) { dialog.dismiss() }
             }, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply { leftMargin = UiTheme.dp(context, 6f) })
             root.addView(UiTheme.label(context, "Sandbox clones preview only — no yield, Catdex, fusion, or market.", 10.5f, p.textSecondary).apply {

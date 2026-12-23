@@ -44,59 +44,59 @@ data class Palette(
 object UiTheme {
     private val DARK = Palette(
         isLight = false,
-        bg = 0xFF100F1B.toInt(),
-        surface = 0xFF1A182B.toInt(),
-        surfaceHigh = 0xFF24213A.toInt(),
-        stroke = 0xFF322E4D.toInt(),
-        textPrimary = 0xFFF5F3FF.toInt(),
-        textSecondary = 0xFFA5A1C4.toInt(),
-        accent = 0xFFF472B6.toInt(),
-        accentSoft = 0x33F472B6,
+        bg = 0xFF191322.toInt(),
+        surface = 0xFF241D30.toInt(),
+        surfaceHigh = 0xFF312740.toInt(),
+        stroke = 0xFF443758.toInt(),
+        textPrimary = 0xFFFAF0E6.toInt(),
+        textSecondary = 0xFFC2B2C9.toInt(),
+        accent = 0xFFF27D9D.toInt(),
+        accentSoft = 0x33F27D9D,
+        coin = 0xFFFBBF24.toInt(),
+        shard = 0xFF4ADE80.toInt(),
+        positive = 0xFF4ADE80.toInt(),
+        negative = 0xFFFB7185.toInt(),
+        warning = 0xFFFB923C.toInt(),
+        roomWall = 0xFF261E34.toInt(),
+        roomFloor = 0xFF35283C.toInt()
+    )
+
+    private val AMOLED = Palette(
+        isLight = false,
+        bg = 0xFF07050A.toInt(),
+        surface = 0xFF130F1B.toInt(),
+        surfaceHigh = 0xFF1E182A.toInt(),
+        stroke = 0xFF2F2640.toInt(),
+        textPrimary = 0xFFFDF8F2.toInt(),
+        textSecondary = 0xFFA698B8.toInt(),
+        accent = 0xFFD896FF.toInt(),
+        accentSoft = 0x33D896FF,
         coin = 0xFFFBBF24.toInt(),
         shard = 0xFF34D399.toInt(),
         positive = 0xFF34D399.toInt(),
         negative = 0xFFFB7185.toInt(),
         warning = 0xFFFB923C.toInt(),
-        roomWall = 0xFF1E1B33.toInt(),
-        roomFloor = 0xFF2C2338.toInt()
-    )
-
-    private val AMOLED = Palette(
-        isLight = false,
-        bg = 0xFF000000.toInt(),
-        surface = 0xFF0E0D16.toInt(),
-        surfaceHigh = 0xFF181624.toInt(),
-        stroke = 0xFF272438.toInt(),
-        textPrimary = 0xFFF8FAFC.toInt(),
-        textSecondary = 0xFF9498B8.toInt(),
-        accent = 0xFFC084FC.toInt(),
-        accentSoft = 0x33C084FC,
-        coin = 0xFFFBBF24.toInt(),
-        shard = 0xFF2DD4BF.toInt(),
-        positive = 0xFF34D399.toInt(),
-        negative = 0xFFFB7185.toInt(),
-        warning = 0xFFFB923C.toInt(),
-        roomWall = 0xFF110F1D.toInt(),
-        roomFloor = 0xFF1A1525.toInt()
+        roomWall = 0xFF141020.toInt(),
+        roomFloor = 0xFF1E1729.toInt()
     )
 
     private val LIGHT = Palette(
         isLight = true,
-        bg = 0xFFFAF5F2.toInt(),
-        surface = 0xFFFFFFFF.toInt(),
-        surfaceHigh = 0xFFF3ECF7.toInt(),
-        stroke = 0xFFE5DCEB.toInt(),
-        textPrimary = 0xFF231D33.toInt(),
-        textSecondary = 0xFF6B6280.toInt(),
-        accent = 0xFFDB2777.toInt(),
-        accentSoft = 0x1FDB2777,
-        coin = 0xFFD97706.toInt(),
-        shard = 0xFF059669.toInt(),
-        positive = 0xFF059669.toInt(),
-        negative = 0xFFE11D48.toInt(),
-        warning = 0xFFEA580C.toInt(),
-        roomWall = 0xFFF7EBF1.toInt(),
-        roomFloor = 0xFFE9D8C8.toInt()
+        bg = 0xFFFBF3E8.toInt(),
+        surface = 0xFFFFFDF9.toInt(),
+        surfaceHigh = 0xFFF4E8D8.toInt(),
+        stroke = 0xFFE5D2BC.toInt(),
+        textPrimary = 0xFF3B2820.toInt(),
+        textSecondary = 0xFF7D6659.toInt(),
+        accent = 0xFFD9587A.toInt(),
+        accentSoft = 0x22D9587A,
+        coin = 0xFFD47B15.toInt(),
+        shard = 0xFF2E8B64.toInt(),
+        positive = 0xFF2E8B64.toInt(),
+        negative = 0xFFD6455D.toInt(),
+        warning = 0xFFDC7422.toInt(),
+        roomWall = 0xFFF5E6D3.toInt(),
+        roomFloor = 0xFFE0C0A0.toInt()
     )
 
     fun resolve(context: Context, mode: ThemeMode): Palette = when (mode) {
@@ -139,6 +139,8 @@ object UiTheme {
     fun withAlpha(color: Int, alpha: Int): Int =
         (alpha.coerceIn(0, 255) shl 24) or (color and 0x00FFFFFF)
 
+    fun onAccent(p: Palette): Int = if (p.isLight) Color.WHITE else 0xFF191322.toInt()
+
     fun card(context: Context, p: Palette, radiusDp: Float = 20f, high: Boolean = false): LinearLayout =
         LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
@@ -150,6 +152,9 @@ object UiTheme {
                 strokeColor = p.stroke,
                 strokeWidthPx = dp(context, 1f).coerceAtLeast(1)
             )
+            if (p.isLight && !high) {
+                elevation = dp(context, 2.5f).toFloat()
+            }
         }
 
     fun label(
@@ -179,6 +184,7 @@ object UiTheme {
         textColor: Int,
         strokeColor: Int = Color.TRANSPARENT,
         sizeSp: Float = 12.5f,
+        compact: Boolean = false,
         onClick: () -> Unit
     ): TextView = TextView(context).apply {
         this.text = text
@@ -188,8 +194,8 @@ object UiTheme {
         setTextSize(TypedValue.COMPLEX_UNIT_SP, sizeSp)
         setTextColor(textColor)
         typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
-        val h = dp(context, 14f)
-        val v = dp(context, 9f)
+        val h = dp(context, if (compact) 8f else 14f)
+        val v = dp(context, if (compact) 8f else 9f)
         setPadding(h, v, h, v)
         background = rippleBg(
             fillColor = fillColor,

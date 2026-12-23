@@ -74,8 +74,8 @@ class ScoutFuseTab(
             scoutCard.addView(UiTheme.label(context, "SplitMix64 + CRC-16 • Transparent Pity", 15f, p.textPrimary, bold = true))
             scoutCard.addView(UiTheme.label(context, "Common 55% • Unc 26% • Rare 12% • Epic 5% • Myth 1.7% • Prism 0.3%", 10.5f, p.textSecondary))
         } else {
-            scoutCard.addView(UiTheme.label(context, "SCOUT FOR CATS", 11f, p.accent, bold = true))
-            scoutCard.addView(UiTheme.label(context, "Find New Companions", 16f, p.textPrimary, bold = true))
+            scoutCard.addView(UiTheme.label(context, "WHISKER SCOUTING", 11f, p.accent, bold = true))
+            scoutCard.addView(UiTheme.label(context, "Invite New Friends", 16f, p.textPrimary, bold = true))
             scoutCard.addView(UiTheme.label(context, "Guaranteed Epic+ every 25 scouts • Mythic+ every 100", 11f, p.textSecondary))
         }
 
@@ -87,7 +87,7 @@ class ScoutFuseTab(
             layoutParams = UiTheme.marginTop(context, 12f)
         }
         scoutBtns.addView(
-            UiTheme.pillButton(context, "Scout (${GameMath.formatCompact(GameMath.SCOUT_COIN_COST)}c)", p.accent, 0xFF100F1B.toInt()) {
+            UiTheme.pillButton(context, "Scout (${GameMath.formatCompact(GameMath.SCOUT_COIN_COST)}c)", p.accent, UiTheme.onAccent(p)) {
                 controller.scoutCat(useBaitTicket = false, astral = false) { outcome ->
                     SoundEngine.playLevelUp()
                     if (outcome.cat.traits.rarity.isHighTier) UiTheme.celebrateHaptic(this)
@@ -167,7 +167,7 @@ class ScoutFuseTab(
 
         // Sanctuary Fusion Card with 3-Slot Altar + Auto-Pick 3
         val fusionCard = UiTheme.card(context, p).apply { layoutParams = UiTheme.marginTop(context, 12f) }
-        val fuseTitle = if (EditionConfig.IS_PLAYTESTER) "SANCTUARY FUSION (DEFLATIONARY SINK)" else "SANCTUARY FUSION"
+        val fuseTitle = if (EditionConfig.IS_PLAYTESTER) "SANCTUARY FUSION (DEFLATIONARY SINK)" else "HARMONY ALTAR"
         fusionCard.addView(UiTheme.label(context, fuseTitle, 11f, p.textSecondary, bold = true))
         fusionCard.addView(UiTheme.label(context, "Combine 3 same-rarity cats → 1 higher-tier cat", 13.5f, p.textPrimary, bold = true))
 
@@ -330,9 +330,9 @@ class ScoutFuseTab(
                         animateIdle = false
                         layoutParams = LinearLayout.LayoutParams(UiTheme.dp(context, 54f), UiTheme.dp(context, 54f))
                     })
-                    val benchTag = if (!cat.inHabitat) " [B]" else ""
-                    tile.addView(UiTheme.label(context, "${cat.traits.displayName}$benchTag", 11.5f, p.textPrimary, bold = true, singleLine = true))
-                    tile.addView(UiTheme.label(context, "${cat.traits.rarity.displayName} • ${cat.traits.pattern.displayName}", 10f, cat.traits.rarity.colorArgb, singleLine = true))
+                    val statusTag = if (cat.inHabitat) "In Room" else "Resting"
+                    tile.addView(UiTheme.label(context, cat.traits.displayName, 11.5f, p.textPrimary, bold = true, singleLine = true))
+                    tile.addView(UiTheme.label(context, "${cat.traits.rarity.displayName} • $statusTag", 10f, cat.traits.rarity.colorArgb, singleLine = true))
                     yieldLabel = UiTheme.label(context, "+${cat.traits.baseYieldPerMin}/m", 10.5f, p.coin, tabular = true)
                     tile.addView(yieldLabel)
                     tileRefs[cat.id] = Triple(tile, yieldLabel, cat)
@@ -457,7 +457,7 @@ class ScoutFuseTab(
         val ready = sameRarity && targetTier != null
         fusionBtnTv?.apply {
             text = "Fuse (${selectedCats.size}/3)"
-            setTextColor(if (ready) 0xFF100F1B.toInt() else p.textSecondary)
+            setTextColor(if (ready) UiTheme.onAccent(p) else p.textSecondary)
             background = UiTheme.rippleBg(
                 fillColor = if (ready) 0xFFC084FC.toInt() else p.surfaceHigh,
                 radiusPx = UiTheme.dp(context, 999f).toFloat(),

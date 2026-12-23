@@ -4,10 +4,12 @@ import android.content.Context
 import android.view.Gravity
 import android.widget.LinearLayout
 import android.widget.ScrollView
+import com.smolkat.seedpaw.core.CatGenerator
 import com.smolkat.seedpaw.core.CoatPattern
 import com.smolkat.seedpaw.core.GameMath
 import com.smolkat.seedpaw.core.GameSnapshot
 import com.smolkat.seedpaw.core.Rarity
+import com.smolkat.seedpaw.core.SplitMix64
 
 /**
  * Permanent Collection Log (Catdex).
@@ -68,17 +70,39 @@ class CatdexTab(private val context: Context) : ScrollView(context) {
                 val cell = LinearLayout(context).apply {
                     orientation = LinearLayout.VERTICAL
                     gravity = Gravity.CENTER
-                    val pad = UiTheme.dp(context, 8f)
+                    val pad = UiTheme.dp(context, 7f)
                     setPadding(pad, pad, pad, pad)
                     background = UiTheme.roundedBg(
-                        if (stamped) UiTheme.withAlpha(rarity.colorArgb, 45) else p.surfaceHigh,
-                        UiTheme.dp(context, 12f).toFloat(),
+                        if (stamped) UiTheme.withAlpha(rarity.colorArgb, 36) else p.surfaceHigh,
+                        UiTheme.dp(context, 14f).toFloat(),
                         if (stamped) rarity.colorArgb else p.stroke,
                         UiTheme.dp(context, 1f).coerceAtLeast(1)
                     )
                 }
-                cell.addView(UiTheme.label(context, if (stamped) "★ ${pattern.displayName}" else "· ${pattern.displayName}", 11.5f, if (stamped) p.textPrimary else p.textSecondary, bold = stamped, singleLine = true))
-                cell.addView(UiTheme.label(context, if (stamped) "STAMPED" else "Locked", 9.5f, if (stamped) rarity.colorArgb else p.textSecondary))
+                if (stamped) {
+                    val sampleCat = snap.cats.firstOrNull {
+                        it.traits.rarity == rarity && it.traits.pattern == pattern
+                    }?.traits ?: CatGenerator.findSeedMeetingRarity(
+                        SplitMix64.mix64((rarity.ordinal * 97L + pattern.ordinal).toLong() xor 0xCA7D34L),
+                        rarity,
+                        rarity
+                    ).copy(pattern = pattern)
+                    val portrait = CatCanvasView(context).apply {
+                        traits = sampleCat
+                        animateIdle = false
+                        layoutParams = LinearLayout.LayoutParams(UiTheme.dp(context, 34f), UiTheme.dp(context, 34f))
+                    }
+                    cell.addView(portrait)
+                } else {
+                    cell.addView(
+                        UiTheme.label(context, "?", 18f, p.textSecondary, bold = true).apply {
+                            gravity = Gravity.CENTER
+                            layoutParams = LinearLayout.LayoutParams(UiTheme.dp(context, 34f), UiTheme.dp(context, 34f))
+                        }
+                    )
+                }
+                cell.addView(UiTheme.label(context, pattern.displayName, 11f, if (stamped) p.textPrimary else p.textSecondary, bold = stamped, singleLine = true))
+                cell.addView(UiTheme.label(context, if (stamped) "Stamped ★" else "Undiscovered", 9.5f, if (stamped) rarity.colorArgb else p.textSecondary))
                 val targetRow = if (idx < 3) chipRow1 else chipRow2
                 targetRow.addView(cell, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
                     if (idx % 3 > 0) leftMargin = UiTheme.dp(context, 6f)
