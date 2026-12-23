@@ -144,8 +144,9 @@ object UiTheme {
     fun card(context: Context, p: Palette, radiusDp: Float = 20f, high: Boolean = false): LinearLayout =
         LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
-            val pad = dp(context, 14f)
-            setPadding(pad, pad, pad, pad)
+            val hPad = dp(context, 17f)
+            val vPad = dp(context, 14f)
+            setPadding(hPad, vPad, hPad, vPad)
             val fill = if (high) p.surfaceHigh else p.surface
             val hi = if (high) p.surface else if (p.isLight) 0xFFFFFFFF.toInt() else p.surfaceHigh
             background = CozyCardDrawable(

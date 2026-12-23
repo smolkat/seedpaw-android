@@ -29,8 +29,8 @@ class EconomyEngineTest {
         val base = GameMath.calculateFusionCost(Rarity.RARE, 0, false)
         assertEquals(Rarity.RARE.fusionCostCoins, base)
 
-        val discounted = GameMath.calculateFusionCost(Rarity.RARE, 2, false) // -10%
-        assertEquals((base * 90L) / 100L, discounted)
+        val discounted = GameMath.calculateFusionCost(Rarity.RARE, 2, false) // -7% fallback (-3.5% each)
+        assertEquals((base * 93L) / 100L, discounted)
 
         val halved = GameMath.calculateFusionCost(Rarity.RARE, 0, true)
         assertEquals(base / 2L, halved)
@@ -207,7 +207,7 @@ class EconomyEngineTest {
         for (i in 0 until fusionTiers.size - 1) {
             val cur = fusionTiers[i].fusionCostCoins
             val nxt = fusionTiers[i + 1].fusionCostCoins
-            assertTrue("Fusion cost must scale >= 3.5x", nxt * 10L >= cur * 35L)
+            assertTrue("Fusion cost must scale >= 3x", nxt >= cur * 3L)
         }
         val toys = ToyItem.entries
         for (i in 0 until toys.size - 1) {

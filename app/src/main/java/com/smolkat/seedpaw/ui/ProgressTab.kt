@@ -90,6 +90,7 @@ class ProgressTab(
             append('|').append(snap.claimedMilestones.size).append('|')
             append(snap.claimedChapters.size).append('|').append(snap.totalGearRanks).append('|')
             append(snap.totalScouts).append('|').append(snap.bossesCalmed).append('|')
+            append(snap.ascensionStars).append('|').append(snap.gearInventory.size).append('|')
             append(snap.cats.size).append('|').append(snap.metrics.totalFusions).append('|')
             append(snap.totalTrades).append('|').append(snap.catdexStamps.size)
         }
@@ -142,7 +143,7 @@ class ProgressTab(
         chroniclesContent.removeAllViews()
         val claimedCount = snap.claimedChapters.size
         val hero = UiTheme.card(context, p)
-        hero.addView(RibbonHeaderView(context, "SANCTUARY CHRONICLES ($claimedCount / ${SanctuaryChapter.entries.size})", "Restore ancient Relics across the Realm", p.accent, p))
+        hero.addView(RibbonHeaderView(context, "SANCTUARY CHRONICLES ($claimedCount / ${SanctuaryChapter.entries.size})", "Restore ancient Relics • Ascension ★${snap.ascensionStars}", p.accent, p))
         val bonusParts = mutableListOf<String>()
         val yBps = snap.claimedChapters.sumOf { it.yieldBonusBps }
         val fBps = snap.claimedChapters.sumOf { it.fusionDiscountBps }
@@ -150,6 +151,7 @@ class ProgressTab(
         if (yBps > 0) bonusParts.add("+${yBps / 100}% Yield")
         if (fBps > 0) bonusParts.add("-${fBps / 100}% Fusion Cost")
         if (stam > 0) bonusParts.add("+$stam Max ⚡")
+        if (snap.ascensionStars > 0) bonusParts.add("★${snap.ascensionStars} (+${snap.ascensionStars * 15}%Y / +${snap.ascensionStars * 20}%L)")
         hero.addView(
             UiTheme.label(
                 context,
@@ -159,6 +161,20 @@ class ProgressTab(
                 bold = bonusParts.isNotEmpty()
             ).apply { layoutParams = UiTheme.marginTop(context, 8f) }
         )
+        if (snap.canAscend) {
+            hero.addView(
+                UiTheme.pillButton(
+                    context,
+                    "✦ Ascend Sanctuary (+1 Astral Star • Keep Gear/Skills/Catdex)",
+                    0xFFC084FC.toInt(),
+                    UiTheme.onAccent(p),
+                    sizeSp = 11.5f
+                ) {
+                    SoundEngine.playLevelUp()
+                    controller.ascendSanctuary { UiTheme.celebrateHaptic(this) }
+                }.apply { layoutParams = UiTheme.marginTop(context, 8f) }
+            )
+        }
         chroniclesContent.addView(hero)
 
         SanctuaryChapter.entries.forEachIndexed { idx, ch ->

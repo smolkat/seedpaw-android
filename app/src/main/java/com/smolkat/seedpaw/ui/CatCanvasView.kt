@@ -273,6 +273,34 @@ class CatCanvasView(context: Context) : View(context) {
             // Head pattern accents
             drawHeadPattern(canvas, t, cx, headCy, headR, paint, strokePaint, path, rect)
 
+            // Crown / Halo ornaments for high-tier rarities so tiers FEEL unmistakably special!
+            if (t.rarity.ordinal >= Rarity.EPIC.ordinal) {
+                val crownY = headCy - headR * 1.05f
+                val cw = headR * 0.42f
+                val ch = headR * (if (t.rarity == Rarity.PRISMATIC) 0.44f else 0.34f)
+                paint.shader = null
+                paint.style = Paint.Style.FILL
+                paint.color = when (t.rarity) {
+                    Rarity.PRISMATIC -> 0xFFF472B6.toInt()
+                    Rarity.MYTHIC -> 0xFFFBBF24.toInt()
+                    else -> 0xFFC084FC.toInt()
+                }
+                path.reset()
+                path.moveTo(cx - cw, crownY + ch * 0.55f)
+                path.lineTo(cx - cw * 1.1f, crownY - ch * 0.45f)
+                path.lineTo(cx - cw * 0.45f, crownY + ch * 0.05f)
+                path.lineTo(cx, crownY - ch * (if (t.rarity == Rarity.PRISMATIC) 0.78f else 0.55f))
+                path.lineTo(cx + cw * 0.45f, crownY + ch * 0.05f)
+                path.lineTo(cx + cw * 1.1f, crownY - ch * 0.45f)
+                path.lineTo(cx + cw, crownY + ch * 0.55f)
+                path.close()
+                canvas.drawPath(path, paint)
+                if (t.rarity == Rarity.PRISMATIC) {
+                    paint.color = 0xFFFFFFFF.toInt()
+                    canvas.drawCircle(cx, crownY - ch * 0.12f, headR * 0.10f, paint)
+                }
+            }
+
             // Eyes (happy curved eyes during pet bounce!)
             drawEyes(
                 canvas, t.eyeStyle, pal.eyeArgb, cx, headCy, headR,

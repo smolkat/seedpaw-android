@@ -7,18 +7,25 @@ import android.view.View
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
+import com.smolkat.seedpaw.core.BossArenaResult
+import com.smolkat.seedpaw.core.BossCombatMath
+import com.smolkat.seedpaw.core.BossDifficulty
 import com.smolkat.seedpaw.core.ForageBiome
 import com.smolkat.seedpaw.core.ForageExpeditionResult
-import com.smolkat.seedpaw.core.ForageGear
 import com.smolkat.seedpaw.core.GameMath
 import com.smolkat.seedpaw.core.GameSnapshot
+import com.smolkat.seedpaw.core.GearSlot
+import com.smolkat.seedpaw.core.GearTemplate
 import com.smolkat.seedpaw.core.GuardianBoss
 import com.smolkat.seedpaw.core.SkillMath
 import com.smolkat.seedpaw.core.SkillType
 import com.smolkat.seedpaw.data.GameController
 
 /**
- * Playable 2D Foraging Expedition + Mild Guardian Boss encounter + Forage Gear Workshop tab.
+ * 3-Mode Adventure Hub:
+ * 1) Wild Trail (active dodging, hazards, Fever overdrive)
+ * 2) Boss Arena (4 Mastery tiers, elemental weaknesses, Parry/Stagger, Starlight Burst, Unique Drops & KC Log)
+ * 3) Armory Gear (4 slots, T1-T5 crafting, Boss Signature Uniques, +0..+5 Tempering, Set Bonuses & Salvaging)
  */
 class ForageTab(
     private val context: Context,
@@ -26,389 +33,516 @@ class ForageTab(
     private val onNavigateTab: (Int) -> Unit
 ) : ScrollView(context) {
 
+    private enum class SubMode(val label: String) {
+        TRAIL("Wild Trail"),
+        BOSS("Boss Arena"),
+        ARMORY("Armory Gear")
+    }
+
+    private var activeMode = SubMode.TRAIL
+    private var selectedBoss = GuardianBoss.BRAMBLE_BADGER
+    private var selectedSlotFilter: GearSlot? = null
+
     private val content = LinearLayout(context).apply {
         orientation = LinearLayout.VERTICAL
         val pad = UiTheme.dp(context, 14f)
-        setPadding(pad, UiTheme.dp(context, 8f), pad, UiTheme.dp(context, 18f))
+        setPadding(pad, UiTheme.dp(context, 8f), pad, UiTheme.dp(context, 20f))
     }
 
     private val forageCanvas = ForageCanvasView(context)
-    private var lastResult: ForageExpeditionResult? = null
+    private val bossCanvas = BossArenaCanvasView(context)
+    private var lastTrailResult: ForageExpeditionResult? = null
+    private var lastBossResult: BossArenaResult? = null
     private var lastPalette: Palette? = null
     private var lastSig = ""
-    private var startBtn: TextView? = null
-    private var stopBtn: TextView? = null
+
+    private var trailStartBtn: TextView? = null
+    private var trailStopBtn: TextView? = null
+    private var bossParryBtn: TextView? = null
+    private var bossBurstBtn: TextView? = null
+    private var bossStartBtn: TextView? = null
 
     init {
         isVerticalScrollBarEnabled = false
         addView(content)
-        forageCanvas.onNodeHit = { combo ->
-            SoundEngine.playPounce(combo)
-        }
-        forageCanvas.onBossHit = { calmed ->
-            if (calmed) {
-                SoundEngine.playBossWin()
-                UiTheme.celebrateHaptic(this)
-            } else {
-                SoundEngine.playBossHit()
-            }
-        }
-        forageCanvas.onExpeditionComplete = { hits, combo, bossPct, calmed ->
+
+        forageCanvas.onNodeHit = { combo -> SoundEngine.playPounce(combo) }
+        forageCanvas.onHazardHit = { SoundEngine.playBossHit() }
+        forageCanvas.onExpeditionComplete = { hits, combo, hazards ->
             val snap = controller.snapshot
-            controller.completeForageRun(snap.selectedBiome, hits, combo, bossPct, calmed) { res ->
-                lastResult = res
-                if (res.leveledUpTo != null || res.foundCat != null || res.bossCalmed) {
+            controller.completeForageRun(snap.selectedBiome, hits, combo, 0, false, hazards) { res ->
+                lastTrailResult = res
+                if (res.leveledUpTo != null || res.foundCat != null) {
                     SoundEngine.playLevelUp()
                     UiTheme.celebrateHaptic(this)
-                } else {
+                } else if (!res.retreated) {
                     SoundEngine.playCoin()
                 }
                 lastSig = ""
                 lastPalette?.let { p -> render(controller.snapshot, p) }
             }
-            updateControlButtons(snap)
+        }
+
+        bossCanvas.onHitFeedback = { crit, stagger ->
+            if (stagger) SoundEngine.playBossWin()
+            else if (crit) SoundEngine.playCoin()
+            else SoundEngine.playBossHit()
+        }
+        bossCanvas.onSpecialReady = { ready ->
+            bossBurstBtn?.apply {
+                alpha = if (ready) 1f else 0.45f
+                isEnabled = ready
+                text = if (ready) "✦ BURST READY!" else "Burst charging..."
+            }
+        }
+        bossCanvas.onBattleFinished = { victory, durMs, parries, crits, maxCombo ->
+            val snap = controller.snapshot
+            controller.completeBossFight(selectedBoss, snap.selectedBossDiff, victory, durMs, parries, crits, maxCombo) { res ->
+                lastBossResult = res
+                if (victory) {
+                    SoundEngine.playBossWin()
+                    UiTheme.celebrateHaptic(this)
+                } else {
+                    SoundEngine.playBossHit()
+                }
+                lastSig = ""
+                lastPalette?.let { p -> render(controller.snapshot, p) }
+            }
         }
     }
 
     fun render(snap: GameSnapshot, p: Palette) {
         lastPalette = p
-        val lead = snap.cats.filter { !it.isListed && !it.isSandbox && it.inHabitat }
-            .maxByOrNull { it.traits.rarity.ordinal }
+        val lead = snap.leadCompanion()
+        val foragingLv = snap.skillLevel(SkillType.FORAGING)
+        val loadout = snap.loadout
+
         forageCanvas.biome = snap.selectedBiome
         forageCanvas.leadCat = lead
-        forageCanvas.bootsRank = snap.gearRank(ForageGear.BOUNCY_BOOTS)
+        forageCanvas.gearLootBonusPct = (loadout.totalStats.lootBonusBps / 100) + (lead?.traits?.rarity?.forageBonusPct ?: 0)
+        bossCanvas.boss = selectedBoss
+        bossCanvas.difficulty = snap.selectedBossDiff
+        bossCanvas.leadCat = lead
+        bossCanvas.profile = BossCombatMath.buildProfile(selectedBoss, snap.selectedBossDiff, lead, loadout, snap.activeFood, snap.ascensionStars)
+
+        if (forageCanvas.isExpeditionActive() || bossCanvas.isBattleActive()) return
 
         val sig = buildString {
+            append(activeMode.name).append('|')
             append(snap.themeMode.name).append('|')
             append(snap.coins).append('|').append(snap.shards).append('|')
+            append(snap.essenceDust).append('|').append(snap.bossTrophies).append('|')
             append(snap.forageStamina).append('/').append(snap.maxForageStamina).append('|')
-            append(snap.selectedBiome.name).append('|')
-            append(snap.skillLevel(SkillType.FORAGING)).append('|')
-            append(snap.skillXp[SkillType.FORAGING] ?: 0L).append('|')
-            append(snap.totalGearRanks).append('|').append(snap.bossesCalmed).append('|')
-            append(snap.tutorialStage).append('|')
-            append(lead?.id ?: -1L).append('|')
-            append(lastResult?.coinsEarned ?: -1L).append('|')
-            append(lastResult?.xpEarned ?: -1L).append('|')
-            append(lastResult?.bossCalmed ?: false)
+            append(snap.selectedBiome.name).append('|').append(selectedBoss.name).append('|')
+            append(snap.selectedBossDiff.name).append('|')
+            append(selectedSlotFilter?.name ?: "ALL").append('|')
+            append(foragingLv).append('|').append(snap.skillXp[SkillType.FORAGING] ?: 0L).append('|')
+            append(snap.gearInventory.joinToString(",") { "${it.id}:${it.temperLevel}:${it.isEquipped}" }).append('|')
+            append(snap.bossesCalmed).append('|').append(lead?.id ?: -1L).append('|')
+            append(lastTrailResult?.hashCode() ?: 0).append('|')
+            append(lastBossResult?.hashCode() ?: 0)
         }
-        if (sig == lastSig && !forageCanvas.isExpeditionActive()) return
+        if (sig == lastSig) return
         lastSig = sig
 
-        if (forageCanvas.isExpeditionActive()) {
-            updateControlButtons(snap)
-            return
-        }
-
         content.removeAllViews()
-        val foragingLv = snap.skillLevel(SkillType.FORAGING)
-        val tierBonusPct = (lead?.traits?.rarity?.ordinal ?: 0) * 12 + snap.gearRank(ForageGear.BUTTERFLY_NET) * 15
-        val boss = GuardianBoss.forBiome(snap.selectedBiome)
 
-        // Lead Companion & Stamina Banner
-        val headerCard = UiTheme.card(context, p)
-        val topRow = LinearLayout(context).apply {
+        // Sub-Mode Switcher
+        val modeRow = LinearLayout(context).apply { orientation = LinearLayout.HORIZONTAL }
+        SubMode.entries.forEachIndexed { idx, m ->
+            modeRow.addView(
+                UiTheme.chip(context, m.label, activeMode == m, p, p.accent, compact = true) {
+                    if (activeMode != m) {
+                        SoundEngine.playTap()
+                        activeMode = m
+                        lastSig = ""
+                        render(snap, p)
+                    }
+                },
+                LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
+                    if (idx > 0) leftMargin = UiTheme.dp(context, 5f)
+                }
+            )
+        }
+        content.addView(modeRow)
+
+        // Compact Adventure Currency & Power Strip
+        val strip = UiTheme.card(context, p, 14f).apply { layoutParams = UiTheme.marginTop(context, 8f) }
+        val sRow = LinearLayout(context).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
         }
-        val crest = SkillCrestView(context, SkillType.FORAGING).apply {
-            layoutParams = LinearLayout.LayoutParams(UiTheme.dp(context, 36f), UiTheme.dp(context, 36f)).apply {
-                rightMargin = UiTheme.dp(context, 10f)
-            }
-        }
-        topRow.addView(crest)
-        val titleCol = LinearLayout(context).apply {
-            orientation = LinearLayout.VERTICAL
-            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
-        }
-        titleCol.addView(UiTheme.label(context, "Foraging Guild • Lv $foragingLv", 16f, p.textPrimary, bold = true))
-        val leadText = if (lead != null) {
-            "Lead: ${lead.traits.displayName} (+$tierBonusPct% Loot) • Boss: ${boss.bossName}"
-        } else {
-            "Boss: ${boss.bossName} • +$tierBonusPct% Gear Boost"
-        }
-        titleCol.addView(UiTheme.label(context, leadText, 11.5f, p.textSecondary))
-        topRow.addView(titleCol)
+        sRow.addView(
+            UiTheme.label(context, "⚡ ${snap.forageStamina}/${snap.maxForageStamina}  •  PWR ${loadout.totalPower}  •  Lv $foragingLv", 12f, p.textPrimary, bold = true, tabular = true),
+            LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+        )
+        sRow.addView(UiTheme.label(context, "${snap.essenceDust} Dust  •  ${snap.bossTrophies} Trophy", 11f, p.coin, bold = true, tabular = true))
+        strip.addView(sRow)
+        content.addView(strip)
 
-        val staminaColor = if (snap.forageStamina >= snap.selectedBiome.staminaCost) p.positive else p.negative
-        val staminaPill = UiTheme.chip(
-            context,
-            "⚡ ${snap.forageStamina}/${snap.maxForageStamina}",
-            false,
-            p,
-            staminaColor,
-            compact = false
-        ) {}
-        topRow.addView(staminaPill)
-        headerCard.addView(topRow)
-
-        // XP bar to next Foraging Level
-        val curXp = snap.skillXp[SkillType.FORAGING] ?: 0L
-        val lvFloor = SkillMath.xpForLevel(foragingLv)
-        val nextXp = SkillMath.xpForLevel((foragingLv + 1).coerceAtMost(SkillMath.MAX_LEVEL))
-        val span = (nextXp - lvFloor).coerceAtLeast(1L)
-        val prog = ((curXp - lvFloor).toFloat() / span.toFloat()).coerceIn(0f, 1f)
-        headerCard.addView(UiTheme.label(context, "Foraging XP: $curXp / $nextXp • ${snap.bossesCalmed} Guardians Soothed", 11f, p.textSecondary).apply {
-            layoutParams = UiTheme.marginTop(context, 6f)
-        })
-        headerCard.addView(buildProgressTrack(prog, SkillType.FORAGING.accentArgb, p).apply {
-            layoutParams = UiTheme.marginTop(context, 4f)
-        })
-        content.addView(headerCard)
-
-        if (snap.tutorialStage == 2) {
-            val tutCard = UiTheme.card(context, p, 16f, high = true).apply {
-                layoutParams = UiTheme.marginTop(context, 8f)
-            }
-            tutCard.addView(UiTheme.label(context, "TUTORIAL STEP 3 • EXPEDITION", 11f, p.accent, bold = true))
-            tutCard.addView(UiTheme.label(context, "Tap 'Start Expedition', gather finds, then soothe the Meadow Guardian for Bonus Loot!", 12.5f, p.textPrimary))
-            content.addView(tutCard)
+        when (activeMode) {
+            SubMode.TRAIL -> renderTrailMode(snap, p, foragingLv)
+            SubMode.BOSS -> renderBossMode(snap, p, foragingLv)
+            SubMode.ARMORY -> renderArmoryMode(snap, p, foragingLv)
         }
+    }
 
-        // Playable 2D Canvas Stage
+    private fun renderTrailMode(snap: GameSnapshot, p: Palette, foragingLv: Int) {
         val canvasCard = UiTheme.card(context, p, 20f).apply {
             layoutParams = UiTheme.marginTop(context, 10f)
             val pad = UiTheme.dp(context, 10f)
             setPadding(pad, pad, pad, pad)
         }
         (forageCanvas.parent as? LinearLayout)?.removeView(forageCanvas)
-        forageCanvas.layoutParams = LinearLayout.LayoutParams(
-            LinearLayout.LayoutParams.MATCH_PARENT,
-            UiTheme.dp(context, 260f)
-        )
+        forageCanvas.layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, UiTheme.dp(context, 250f))
         canvasCard.addView(forageCanvas)
 
+        val canAfford = snap.forageStamina >= snap.selectedBiome.staminaCost
         val btnRow = LinearLayout(context).apply {
             orientation = LinearLayout.HORIZONTAL
             layoutParams = UiTheme.marginTop(context, 10f)
         }
-        val canAffordStamina = snap.forageStamina >= snap.selectedBiome.staminaCost
-        startBtn = UiTheme.pillButton(
+        trailStartBtn = UiTheme.pillButton(
             context,
-            if (canAffordStamina) "Start Expedition (${snap.selectedBiome.staminaCost} ⚡)" else "Need Food Bowl (Home) for ⚡",
-            if (canAffordStamina) p.accent else p.surfaceHigh,
-            if (canAffordStamina) UiTheme.onAccent(p) else p.textSecondary,
-            if (canAffordStamina) Color.TRANSPARENT else p.stroke,
-            13.5f
-        ) {
-            if (!canAffordStamina) {
-                SoundEngine.playTap()
-                onNavigateTab(0)
-                return@pillButton
-            }
-            if (!forageCanvas.isExpeditionActive()) {
-                SoundEngine.playPurr()
-                forageCanvas.startExpedition()
-                updateControlButtons(snap)
-            }
-        }
-        btnRow.addView(startBtn, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
-
-        stopBtn = UiTheme.pillButton(
-            context,
-            "Finish Now",
-            p.surfaceHigh,
-            p.textPrimary,
-            p.stroke,
+            if (canAfford) "Start Wild Trail (${snap.selectedBiome.staminaCost} ⚡)" else "Low Stamina — Rest/Meal",
+            if (canAfford) p.positive else p.surfaceHigh,
+            if (canAfford) UiTheme.onAccent(p) else p.textSecondary,
+            if (canAfford) Color.TRANSPARENT else p.stroke,
             13f
         ) {
+            if (!canAfford) {
+                onNavigateTab(0); return@pillButton
+            }
+            SoundEngine.playPurr()
+            forageCanvas.startExpedition()
+            trailStartBtn?.isEnabled = false
+            trailStartBtn?.alpha = 0.5f
+            trailStopBtn?.visibility = View.VISIBLE
+        }
+        btnRow.addView(trailStartBtn, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+        trailStopBtn = UiTheme.pillButton(context, "End Run", p.surfaceHigh, p.textPrimary, p.stroke, 12.5f) {
             forageCanvas.stopExpeditionEarly()
         }.apply { visibility = View.GONE }
-        btnRow.addView(stopBtn, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+        btnRow.addView(trailStopBtn, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
             leftMargin = UiTheme.dp(context, 8f)
         })
         canvasCard.addView(btnRow)
         content.addView(canvasCard)
 
-        // Post-Run Summary Reveal
-        lastResult?.let { res ->
-            val resCard = UiTheme.card(context, p, 18f, high = true).apply {
-                layoutParams = UiTheme.marginTop(context, 10f)
-            }
-            val title = when {
-                res.leveledUpTo != null -> "LEVEL UP! Foraging Lv ${res.leveledUpTo}!"
-                res.bossCalmed -> "★ ${res.bossName} Soothed! Trove Unlocked!"
-                else -> "Expedition Haul • ${res.biome.displayName}"
-            }
-            resCard.addView(UiTheme.label(context, title, 14.5f, if (res.leveledUpTo != null || res.bossCalmed) p.positive else p.coin, bold = true))
-            val parts = mutableListOf(
-                "+${GameMath.formatCompact(res.coinsEarned)}c",
-                "+${res.xpEarned} Foraging XP",
-                "${res.nodesHit} strikes (×${res.maxCombo} streak)"
-            )
-            if (res.shardsEarned > 0L) parts.add("+${res.shardsEarned} Shards")
-            if (res.baitEarned > 0L) parts.add("+${res.baitEarned} Bait")
-            if (res.catalystsEarned > 0L) parts.add("+${res.catalystsEarned} Catalyst")
-            resCard.addView(UiTheme.label(context, parts.joinToString("  •  "), 12.5f, p.textPrimary))
-
-            if (!res.bossCalmed && res.bossDamagePct > 0) {
-                resCard.addView(UiTheme.label(context, "${res.bossName} Soothed ${res.bossDamagePct}% (Soothe 100% for Trove!)", 11.5f, p.textSecondary))
-            }
-
-            res.foundCat?.let { found ->
-                resCard.addView(
-                    UiTheme.label(
-                        context,
-                        "Stray Befriended: ${found.traits.rarity.displayName} ${found.traits.displayName}!",
-                        13f,
-                        p.accent,
-                        bold = true
-                    ).apply { layoutParams = UiTheme.marginTop(context, 4f) }
-                )
-            }
-            if (snap.tutorialStage == 3) {
-                resCard.addView(
-                    UiTheme.pillButton(context, "Scout with Your New Bait →", p.positive, UiTheme.onAccent(p), sizeSp = 12.5f) {
-                        onNavigateTab(2)
-                    }.apply { layoutParams = UiTheme.marginTop(context, 8f) }
-                )
-            }
-            content.addView(resCard)
-        }
-
-        // Biome Selection Roadmap
-        val biomeCard = UiTheme.card(context, p).apply {
-            layoutParams = UiTheme.marginTop(context, 10f)
-        }
-        biomeCard.addView(RibbonHeaderView(context, "EXPEDITION BIOMES", "Gather Herbs & Soothe Each Guardian", p.accent, p))
-        for (b in ForageBiome.entries) {
-            val unlocked = foragingLv >= b.reqForagingLevel
-            val selected = snap.selectedBiome == b
-            val gBoss = GuardianBoss.forBiome(b)
-            val row = UiTheme.card(context, p, 14f, high = selected).apply {
-                layoutParams = UiTheme.marginTop(context, 8f)
-                val pad = UiTheme.dp(context, 10f)
-                setPadding(pad, pad, pad, pad)
-                alpha = if (unlocked) 1f else 0.62f
-                background = CozyCardDrawable(
-                    if (selected) UiTheme.withAlpha(b.accentArgb, 38) else p.surfaceHigh,
-                    p.surface,
-                    if (selected) b.accentArgb else p.stroke,
-                    b.accentArgb,
-                    UiTheme.dp(context, 14f).toFloat(),
-                    context.resources.displayMetrics.density
-                )
-                setOnClickListener {
-                    if (unlocked) {
-                        SoundEngine.playTap()
-                        controller.setSelectedBiome(b)
-                    } else {
-                        SoundEngine.playTap()
-                    }
+        lastTrailResult?.let { res ->
+            val card = UiTheme.card(context, p, 16f, high = true).apply { layoutParams = UiTheme.marginTop(context, 10f) }
+            if (res.retreated) {
+                card.addView(UiTheme.label(context, "Retreated Empty-Handed", 14f, p.warning, bold = true))
+                card.addView(UiTheme.label(context, "Tap finds to gather loot — AFK runs award zero coins & XP.", 11.5f, p.textSecondary))
+            } else {
+                val head = if (res.leveledUpTo != null) "LEVEL UP! Foraging Lv ${res.leveledUpTo}!" else "Trail Haul • ${res.biome.displayName}"
+                card.addView(UiTheme.label(context, head, 14f, if (res.leveledUpTo != null) p.positive else p.coin, bold = true))
+                val parts = mutableListOf("+${GameMath.formatCompact(res.coinsEarned)}c", "+${res.dustEarned} Dust", "+${res.xpEarned} XP", "${res.nodesHit} finds (×${res.maxCombo})")
+                if (res.shardsEarned > 0L) parts.add("+${res.shardsEarned}s")
+                if (res.baitEarned > 0L) parts.add("+${res.baitEarned} Bait")
+                if (res.catalystsEarned > 0L) parts.add("+${res.catalystsEarned} Cat.")
+                card.addView(UiTheme.label(context, parts.joinToString(" • "), 12f, p.textPrimary))
+                if (res.hazardsHit > 0) card.addView(UiTheme.label(context, "Thorns hit: ${res.hazardsHit} (streak broken)", 11f, p.negative))
+                res.foundCat?.let { f ->
+                    card.addView(UiTheme.label(context, "Stray Joined: ${f.traits.rarity.displayName} ${f.traits.displayName}!", 12.5f, p.accent, bold = true))
                 }
             }
-            val top = LinearLayout(context).apply {
-                orientation = LinearLayout.HORIZONTAL
-                gravity = Gravity.CENTER_VERTICAL
-            }
-            val nameTxt = if (unlocked) b.displayName else "🔒 ${b.displayName} (Req Lv ${b.reqForagingLevel})"
-            top.addView(
-                UiTheme.label(context, nameTxt, 13.5f, p.textPrimary, bold = true),
-                LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
-            )
-            top.addView(
-                UiTheme.label(
-                    context,
-                    if (selected) "SELECTED" else "${b.staminaCost} ⚡",
-                    11.5f,
-                    if (selected) p.positive else p.textSecondary,
-                    bold = true
-                )
-            )
-            row.addView(top)
-            row.addView(
-                UiTheme.label(
-                    context,
-                    "Guardian: ${gBoss.bossName} • ${b.baseCoinsPerNode}c/node • ${b.xpPerNode} XP • ${b.shardChanceBps / 100}% Shard",
-                    11f,
-                    p.textSecondary
-                )
-            )
-            biomeCard.addView(row)
+            content.addView(card)
         }
-        content.addView(biomeCard)
 
-        // Expedition Gear Workshop
-        val gearCard = UiTheme.card(context, p).apply {
-            layoutParams = UiTheme.marginTop(context, 10f)
+        // Biome selector
+        val bioCard = UiTheme.card(context, p).apply { layoutParams = UiTheme.marginTop(context, 10f) }
+        bioCard.addView(RibbonHeaderView(context, "EXPEDITION BIOMES", "Higher tiers yield Shards, Dust & Catalysts", p.positive, p))
+        for (b in ForageBiome.entries) {
+            val unlocked = foragingLv >= b.reqForagingLevel
+            val sel = snap.selectedBiome == b
+            val row = UiTheme.card(context, p, 14f, high = sel).apply {
+                layoutParams = UiTheme.marginTop(context, 8f)
+                alpha = if (unlocked) 1f else 0.58f
+                setOnClickListener {
+                    if (unlocked) { SoundEngine.playTap(); controller.setSelectedBiome(b) }
+                }
+            }
+            val top = LinearLayout(context).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+            top.addView(UiTheme.label(context, if (unlocked) b.displayName else "🔒 ${b.displayName} (Lv ${b.reqForagingLevel})", 13f, p.textPrimary, bold = true), LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+            top.addView(UiTheme.label(context, if (sel) "SELECTED" else "${b.staminaCost} ⚡", 11f, if (sel) p.positive else p.textSecondary, bold = true))
+            row.addView(top)
+            row.addView(UiTheme.label(context, "${b.baseCoinsPerNode}c/node • ${b.xpPerNode} XP • ${b.shardChanceBps / 100}% Shard • ${b.baitChanceBps / 100}% Bait", 11f, p.textSecondary))
+            bioCard.addView(row)
         }
-        gearCard.addView(RibbonHeaderView(context, "EXPEDITION GEAR", "Craft permanent equipment upgrades", p.coin, p))
-        for (gear in ForageGear.entries) {
-            val rank = snap.gearRank(gear)
-            val isMax = rank >= ForageGear.MAX_RANK
-            val costCoins = gear.upgradeCostCoins(rank)
-            val costShards = gear.upgradeCostShards(rank)
+        content.addView(bioCard)
+    }
+
+    private fun renderBossMode(snap: GameSnapshot, p: Palette, foragingLv: Int) {
+        val log = snap.bossLog(selectedBoss)
+        val diff = snap.selectedBossDiff
+        val lead = snap.leadCompanion()
+        val prof = BossCombatMath.buildProfile(selectedBoss, diff, lead, snap.loadout, snap.activeFood, snap.ascensionStars)
+        val diffUnlocked = log.isDifficultyUnlocked(diff)
+        val biomeUnlocked = foragingLv >= selectedBoss.biome.reqForagingLevel
+        val canFight = biomeUnlocked && diffUnlocked && snap.forageStamina >= diff.staminaCost
+
+        // Boss Arena Stage
+        val arenaCard = UiTheme.card(context, p, 20f).apply {
+            layoutParams = UiTheme.marginTop(context, 10f)
+            val pad = UiTheme.dp(context, 10f)
+            setPadding(pad, pad, pad, pad)
+        }
+        (bossCanvas.parent as? LinearLayout)?.removeView(bossCanvas)
+        bossCanvas.layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, UiTheme.dp(context, 255f))
+        arenaCard.addView(bossCanvas)
+
+        // Combat Stats & Weakness Preview
+        arenaCard.addView(
+            UiTheme.label(
+                context,
+                "${prof.elementalLabel}  •  ATK ${prof.baseHitDmg}  •  HP ${prof.playerMaxHp}  •  DEF ${prof.playerDef}  •  Crit ${prof.critChanceBps / 100}%",
+                11f, if (prof.elementalStrong) p.positive else p.textSecondary, bold = prof.elementalStrong
+            ).apply { layoutParams = UiTheme.marginTop(context, 8f); gravity = Gravity.CENTER }
+        )
+
+        // Live Battle Controls (shown during fight)
+        val fightControls = LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL
+            layoutParams = UiTheme.marginTop(context, 8f)
+            visibility = View.GONE
+        }
+        bossParryBtn = UiTheme.pillButton(context, "🛡 PARRY / GUARD", 0xFF38BDF8.toInt(), Color.WHITE, sizeSp = 12f) {
+            bossCanvas.triggerGuardOrParry()
+        }
+        bossBurstBtn = UiTheme.pillButton(context, "Burst charging...", 0xFFC084FC.toInt(), Color.WHITE, sizeSp = 12f) {
+            bossCanvas.triggerSpecialBurst()
+        }.apply { alpha = 0.45f; isEnabled = false }
+        fightControls.addView(bossParryBtn, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply { rightMargin = UiTheme.dp(context, 6f) })
+        fightControls.addView(bossBurstBtn, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply { leftMargin = UiTheme.dp(context, 6f) })
+        arenaCard.addView(fightControls)
+
+        val btnLabel = when {
+            !biomeUnlocked -> "Req Foraging Lv ${selectedBoss.biome.reqForagingLevel}"
+            !diffUnlocked -> "Clear prev tier ${diff.reqPrevClears}× to unlock"
+            snap.forageStamina < diff.staminaCost -> "Need ${diff.staminaCost} ⚡ Stamina"
+            else -> "Challenge ${selectedBoss.bossName} (${diff.staminaCost} ⚡)"
+        }
+        bossStartBtn = UiTheme.pillButton(
+            context, btnLabel,
+            if (canFight) p.accent else p.surfaceHigh,
+            if (canFight) UiTheme.onAccent(p) else p.textSecondary,
+            if (canFight) Color.TRANSPARENT else p.stroke,
+            13f
+        ) {
+            if (!canFight) return@pillButton
+            SoundEngine.playPurr()
+            bossCanvas.startBattle(prof)
+            bossStartBtn?.visibility = View.GONE
+            fightControls.visibility = View.VISIBLE
+        }.apply { layoutParams = UiTheme.marginTop(context, 8f) }
+        arenaCard.addView(bossStartBtn)
+        content.addView(arenaCard)
+
+        // Post-Fight Chest / Defeat Banner
+        lastBossResult?.let { res ->
+            val card = UiTheme.card(context, p, 16f, high = true).apply { layoutParams = UiTheme.marginTop(context, 10f) }
+            if (res.victory) {
+                card.addView(UiTheme.label(context, "★ GUARDIAN CHEST • ${res.boss.bossName} [${res.difficulty.displayName}]", 13.5f, p.positive, bold = true))
+                val pb = if (res.isNewPersonalBest) " • NEW PB!" else ""
+                card.addView(UiTheme.label(context, "Time ${res.durationMs / 1000}.${(res.durationMs % 1000) / 100}s$pb  •  ${res.parries} Parries  •  ${res.crits} Crits", 11.5f, p.textSecondary))
+                val parts = mutableListOf("+${GameMath.formatCompact(res.coinsEarned)}c", "+${res.trophiesEarned} Trophy", "+${res.dustEarned} Dust", "+${res.shardsEarned}s", "+${res.xpEarned} XP")
+                if (res.catalystsEarned > 0L) parts.add("+${res.catalystsEarned} Cat.")
+                card.addView(UiTheme.label(context, parts.joinToString(" • "), 12f, p.coin, bold = true))
+                res.droppedUnique?.let { u ->
+                    card.addView(UiTheme.label(context, "✦ SIGNATURE UNIQUE DROP: ${u.displayName} (${u.tier.badgeLabel})!", 13f, u.tier.colorArgb, bold = true).apply { layoutParams = UiTheme.marginTop(context, 4f) })
+                }
+            } else {
+                card.addView(UiTheme.label(context, "Defeated — Your Gear Is Safe!", 14f, p.negative, bold = true))
+                card.addView(UiTheme.label(context, res.tipText, 12f, p.textPrimary))
+            }
+            content.addView(card)
+        }
+
+        // Difficulty Selector (Normal / Fierce / Ascended / Mythic)
+        val diffRow = LinearLayout(context).apply { orientation = LinearLayout.HORIZONTAL; layoutParams = UiTheme.marginTop(context, 10f) }
+        BossDifficulty.entries.forEachIndexed { idx, d ->
+            val unl = log.isDifficultyUnlocked(d)
+            diffRow.addView(
+                UiTheme.chip(context, if (unl) "${d.badge} ${d.displayName}" else "🔒 ${d.displayName}", diff == d, p, d.colorArgb, compact = true) {
+                    if (unl) { SoundEngine.playTap(); controller.setSelectedBossDiff(d) }
+                }.apply { alpha = if (unl) 1f else 0.55f },
+                LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
+                    if (idx > 0) leftMargin = UiTheme.dp(context, 4f)
+                }
+            )
+        }
+        content.addView(diffRow)
+
+        // Boss Roster & Collection Log
+        val logCard = UiTheme.card(context, p).apply { layoutParams = UiTheme.marginTop(context, 10f) }
+        logCard.addView(RibbonHeaderView(context, "GUARDIAN COLLECTION LOG", "Defeat Bosses for Trophies & Signature Uniques", p.accent, p))
+        for (b in GuardianBoss.entries) {
+            val bl = snap.bossLog(b)
+            val uniq = GearTemplate.uniqueForBoss(b)
+            val weak = BossCombatMath.weaknessElement(b)
+            val sel = b == selectedBoss
+            val row = UiTheme.card(context, p, 14f, high = sel).apply {
+                layoutParams = UiTheme.marginTop(context, 8f)
+                setOnClickListener {
+                    SoundEngine.playTap()
+                    selectedBoss = b
+                    lastSig = ""
+                    render(snap, p)
+                }
+            }
+            val top = LinearLayout(context).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+            val locked = foragingLv < b.biome.reqForagingLevel
+            top.addView(UiTheme.label(context, if (locked) "🔒 ${b.bossName} (Lv ${b.biome.reqForagingLevel})" else b.bossName, 13.5f, if (sel) b.accentArgb else p.textPrimary, bold = true), LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+            top.addView(UiTheme.label(context, "KC ${bl.totalKills}" + if (bl.bestTimeMs > 0) " • PB ${bl.bestTimeMs / 1000}s" else "", 11f, p.textSecondary, bold = true, tabular = true))
+            row.addView(top)
+            row.addView(UiTheme.label(context, "Weak: ${weak.badge} ${weak.displayName}  •  Unique: ${uniq.displayName} ${if (bl.uniqueUnlocked) "✓" else "(Pity ${bl.dryStreak}/${BossCombatMath.UNIQUE_DRY_PITY})"}", 11f, if (bl.uniqueUnlocked) p.positive else p.textSecondary))
+            logCard.addView(row)
+        }
+        content.addView(logCard)
+    }
+
+    private fun renderArmoryMode(snap: GameSnapshot, p: Palette, foragingLv: Int) {
+        val loadout = snap.loadout
+
+        // Equipped Paper-Doll Card
+        val doll = UiTheme.card(context, p).apply { layoutParams = UiTheme.marginTop(context, 10f) }
+        val headRow = LinearLayout(context).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+        headRow.addView(UiTheme.label(context, "EQUIPPED LOADOUT • PWR ${loadout.totalPower}", 13f, p.textPrimary, bold = true), LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+        headRow.addView(UiTheme.pillButton(context, "Auto-Equip", p.accent, UiTheme.onAccent(p), sizeSp = 11f, compact = true) {
+            SoundEngine.playTap()
+            controller.autoEquipBest()
+        })
+        doll.addView(headRow)
+
+        val statsLine = loadout.totalStats.compactSummary()
+        doll.addView(UiTheme.label(context, if (statsLine.isBlank()) "Equip gear to boost Combat & Sanctuary!" else statsLine, 11.5f, p.positive, bold = true).apply { layoutParams = UiTheme.marginTop(context, 4f) })
+        if (loadout.activeSetBonuses.isNotEmpty()) {
+            loadout.activeSetBonuses.forEach { (set, desc) ->
+                doll.addView(UiTheme.label(context, "★ ${set.displayName} $desc", 11f, set.accentArgb, bold = true))
+            }
+        }
+
+        GearSlot.entries.forEach { slot ->
+            val eq = loadout.equipped[slot]
             val row = LinearLayout(context).apply {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER_VERTICAL
-                layoutParams = UiTheme.marginTop(context, 10f)
+                layoutParams = UiTheme.marginTop(context, 6f)
+            }
+            row.addView(UiTheme.label(context, slot.shortName.uppercase(), 10.5f, p.textSecondary, bold = true).apply { layoutParams = LinearLayout.LayoutParams(UiTheme.dp(context, 42f), LinearLayout.LayoutParams.WRAP_CONTENT) })
+            if (eq != null) {
+                row.addView(UiTheme.label(context, "[${eq.template.tier.badgeLabel}] ${eq.displayNameWithTemper()}", 12f, eq.template.tier.colorArgb, bold = true), LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+                row.addView(UiTheme.label(context, "PWR ${eq.powerScore()}", 11f, p.coin, bold = true, tabular = true))
+            } else {
+                row.addView(UiTheme.label(context, "Empty Slot — Craft below", 11.5f, p.textSecondary), LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+            }
+            doll.addView(row)
+        }
+        content.addView(doll)
+
+        // Slot Filter Chips
+        val fRow = LinearLayout(context).apply { orientation = LinearLayout.HORIZONTAL; layoutParams = UiTheme.marginTop(context, 10f) }
+        fRow.addView(UiTheme.chip(context, "All", selectedSlotFilter == null, p, p.accent, compact = true) { selectedSlotFilter = null; lastSig = ""; render(snap, p) }, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+        GearSlot.entries.forEach { s ->
+            fRow.addView(UiTheme.chip(context, s.shortName, selectedSlotFilter == s, p, p.accent, compact = true) { selectedSlotFilter = s; lastSig = ""; render(snap, p) }, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply { leftMargin = UiTheme.dp(context, 4f) })
+        }
+        content.addView(fRow)
+
+        // Owned Inventory (Equip / Temper +0..+5 / Salvage)
+        val invCard = UiTheme.card(context, p).apply { layoutParams = UiTheme.marginTop(context, 10f) }
+        val filteredInv = snap.gearInventory.filter { selectedSlotFilter == null || it.template.slot == selectedSlotFilter }
+            .sortedWith(compareByDescending<com.smolkat.seedpaw.core.OwnedGearItem> { it.isEquipped }.thenByDescending { it.powerScore() })
+        invCard.addView(UiTheme.label(context, "YOUR ARMORY (${filteredInv.size})", 11f, p.textSecondary, bold = true))
+        for (item in filteredInv) {
+            val box = UiTheme.card(context, p, 14f, high = item.isEquipped).apply { layoutParams = UiTheme.marginTop(context, 8f) }
+            val top = LinearLayout(context).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+            val tag = if (item.template.isUnique) "★ " else ""
+            top.addView(UiTheme.label(context, "$tag[${item.template.tier.badgeLabel}] ${item.displayNameWithTemper()}", 13f, item.template.tier.colorArgb, bold = true), LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+            top.addView(UiTheme.label(context, "PWR ${item.powerScore()}", 11.5f, p.coin, bold = true, tabular = true))
+            box.addView(top)
+            box.addView(UiTheme.label(context, item.effectiveStats().compactSummary(), 11f, p.textPrimary))
+
+            val btnRow = LinearLayout(context).apply { orientation = LinearLayout.HORIZONTAL; layoutParams = UiTheme.marginTop(context, 6f) }
+            if (!item.isEquipped) {
+                btnRow.addView(UiTheme.pillButton(context, "Equip", p.positive, UiTheme.onAccent(p), sizeSp = 11f, compact = true) {
+                    SoundEngine.playTap(); controller.equipGear(item.id)
+                }, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply { rightMargin = UiTheme.dp(context, 4f) })
+            } else {
+                btnRow.addView(UiTheme.chip(context, "✓ Equipped", true, p, p.positive, compact = true) {}, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply { rightMargin = UiTheme.dp(context, 4f) })
+            }
+            if (item.temperLevel < GearTemplate.MAX_TEMPER) {
+                val cCost = item.temperCostCoins()
+                val dCost = item.temperCostDust()
+                val sCost = item.temperCostShards()
+                val tCost = item.temperCostTrophies()
+                val label = buildString {
+                    append("+1 (${GameMath.formatCompact(cCost)}c • ${dCost}D")
+                    if (sCost > 0) append(" • ${sCost}s")
+                    if (tCost > 0) append(" • ${tCost}T")
+                    append(")")
+                }
+                val canT = snap.coins >= cCost && snap.essenceDust >= dCost && snap.shards >= sCost && snap.bossTrophies >= tCost
+                btnRow.addView(UiTheme.pillButton(context, label, if (canT) p.accent else p.surfaceHigh, if (canT) UiTheme.onAccent(p) else p.textSecondary, p.stroke, 10.5f, compact = true) {
+                    SoundEngine.playFusion(); controller.temperGear(item.id)
+                }, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1.8f))
+            } else {
+                btnRow.addView(UiTheme.chip(context, "MAX +5", true, p, p.coin, compact = true) {}, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1.2f))
+            }
+            if (!item.isEquipped) {
+                btnRow.addView(UiTheme.pillButton(context, "Salvage", p.surfaceHigh, p.negative, p.stroke, 10.5f, compact = true) {
+                    SoundEngine.playTap(); controller.salvageGear(item.id)
+                }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { leftMargin = UiTheme.dp(context, 4f) })
+            }
+            box.addView(btnRow)
+            invCard.addView(box)
+        }
+        content.addView(invCard)
+
+        // Forge Blueprints (T1-T5 + Boss Signature Uniques)
+        val forgeCard = UiTheme.card(context, p).apply { layoutParams = UiTheme.marginTop(context, 10f) }
+        forgeCard.addView(RibbonHeaderView(context, "FORGE BLUEPRINTS (T1 → T5)", "Craft Tiers & Boss Signature Uniques", p.coin, p))
+        val blueprints = GearTemplate.entries.filter { selectedSlotFilter == null || it.slot == selectedSlotFilter }
+            .sortedWith(compareBy<GearTemplate> { it.tier.tierNum }.thenBy { it.isUnique })
+        for (bp in blueprints) {
+            val reqMet = foragingLv >= bp.tier.reqSkillLevel
+            val canCraft = reqMet && snap.coins >= bp.craftCoins && snap.shards >= bp.craftShards &&
+                snap.essenceDust >= bp.craftDust && snap.bossTrophies >= bp.craftTrophies
+            val row = UiTheme.card(context, p, 14f, high = false).apply {
+                layoutParams = UiTheme.marginTop(context, 8f)
+                alpha = if (reqMet) 1f else 0.58f
+            }
+            val top = LinearLayout(context).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+            val prefix = if (bp.isUnique) "★ " else ""
+            top.addView(UiTheme.label(context, "$prefix[${bp.tier.badgeLabel}] ${bp.displayName}", 12.5f, bp.tier.colorArgb, bold = true), LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+            top.addView(UiTheme.label(context, "${bp.slot.shortName} • ${bp.gearSet.displayName}", 10.5f, p.textSecondary))
+            row.addView(top)
+            row.addView(UiTheme.label(context, bp.baseStats.compactSummary(), 11f, p.textPrimary))
+            row.addView(UiTheme.label(context, bp.loreNote, 10.5f, p.textSecondary))
+            val costTxt = buildString {
+                append("${GameMath.formatCompact(bp.craftCoins)}c")
+                if (bp.craftShards > 0L) append(" • ${bp.craftShards}s")
+                if (bp.craftDust > 0L) append(" • ${bp.craftDust}D")
+                if (bp.craftTrophies > 0L) append(" • ${bp.craftTrophies} Trophy")
             }
             row.addView(
-                ItemEmblemView(context, ItemEmblemView.EmblemKind.fromGear(gear)).apply {
-                    layoutParams = LinearLayout.LayoutParams(UiTheme.dp(context, 38f), UiTheme.dp(context, 38f)).apply {
-                        rightMargin = UiTheme.dp(context, 10f)
+                UiTheme.pillButton(
+                    context,
+                    if (reqMet) "Forge ($costTxt)" else "🔒 Req Foraging Lv ${bp.tier.reqSkillLevel}",
+                    if (canCraft) bp.tier.colorArgb else p.surfaceHigh,
+                    if (canCraft) UiTheme.onAccent(p) else p.textSecondary,
+                    if (canCraft) Color.TRANSPARENT else p.stroke,
+                    11f,
+                    compact = true
+                ) {
+                    if (canCraft) {
+                        SoundEngine.playFusion()
+                        controller.craftGear(bp) { UiTheme.celebrateHaptic(this) }
                     }
-                }
+                }.apply { layoutParams = UiTheme.marginTop(context, 6f) }
             )
-            val col = LinearLayout(context).apply {
-                orientation = LinearLayout.VERTICAL
-                layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
-            }
-            col.addView(UiTheme.label(context, "${gear.displayName} (Rank $rank/${ForageGear.MAX_RANK})", 13.5f, p.textPrimary, bold = true))
-            col.addView(UiTheme.label(context, gear.bonusSummary, 11f, p.textSecondary))
-            row.addView(col)
-
-            if (isMax) {
-                row.addView(UiTheme.chip(context, "MAX", true, p, p.positive, compact = true) {})
-            } else {
-                val canBuy = snap.coins >= costCoins && snap.shards >= costShards
-                val btnText = if (costShards > 0L) "${GameMath.formatCompact(costCoins)}c + ${costShards}s" else "${GameMath.formatCompact(costCoins)}c"
-                row.addView(
-                    UiTheme.pillButton(
-                        context,
-                        btnText,
-                        if (canBuy) gear.accentArgb else p.surfaceHigh,
-                        if (canBuy) UiTheme.onAccent(p) else p.textSecondary,
-                        if (canBuy) Color.TRANSPARENT else p.stroke,
-                        11.5f,
-                        compact = true
-                    ) {
-                        controller.upgradeForageGear(gear) {
-                            SoundEngine.playFusion()
-                            UiTheme.celebrateHaptic(this)
-                        }
-                    }
-                )
-            }
-            gearCard.addView(row)
+            forgeCard.addView(row)
         }
-        content.addView(gearCard)
-    }
-
-    private fun updateControlButtons(snap: GameSnapshot) {
-        val active = forageCanvas.isExpeditionActive()
-        startBtn?.let { btn ->
-            btn.isEnabled = !active
-            btn.text = if (active) "Foraging & Bossing... Tap!" else if (snap.forageStamina >= snap.selectedBiome.staminaCost) "Start Expedition (${snap.selectedBiome.staminaCost} ⚡)" else "Need Food Bowl (Home) for ⚡"
-            btn.alpha = if (active) 0.55f else 1f
-        }
-        stopBtn?.visibility = if (active) View.VISIBLE else View.GONE
-    }
-
-    private fun buildProgressTrack(progress: Float, fillColor: Int, p: Palette): LinearLayout {
-        val rPx = UiTheme.dp(context, 6f).toFloat()
-        val bar = LinearLayout(context).apply {
-            orientation = LinearLayout.HORIZONTAL
-            background = UiTheme.roundedBg(p.surfaceHigh, rPx, p.stroke, UiTheme.dp(context, 1f).coerceAtLeast(1))
-            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, UiTheme.dp(context, 8f))
-        }
-        val clamped = progress.coerceIn(0f, 1f)
-        val fillView = View(context).apply {
-            background = UiTheme.roundedBg(fillColor, rPx)
-        }
-        val remView = View(context)
-        bar.addView(fillView, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, clamped.coerceAtLeast(0.02f)))
-        bar.addView(remView, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, (1f - clamped).coerceAtLeast(0f)))
-        return bar
+        content.addView(forgeCard)
     }
 }

@@ -392,9 +392,11 @@ class MainActivity : Activity() {
             applyChromeTheme(p)
         }
 
+        val brandTitle = if (EditionConfig.IS_PLAYTESTER) "SeedPaw QA" else "SeedPaw"
+        (headerBar.findViewWithTag<TextView>("title"))?.text = if (snap.ascensionStars > 0) "$brandTitle ★${snap.ascensionStars}" else brandTitle
         val shownYpm = if (snap.partyRemainingMinutes > 0) snap.totalYieldPerMin * 2L else snap.totalYieldPerMin
-        coinsText.text = "${GameMath.formatCompact(snap.coins)}c"
-        shardsText.text = "${snap.shards}s"
+        coinsText.text = GameMath.formatCompact(snap.coins)
+        shardsText.text = "${snap.shards}"
         yieldText.text = if (snap.partyRemainingMinutes > 0) " (+${GameMath.formatCompact(shownYpm)}/m 2×)" else " (+${GameMath.formatCompact(shownYpm)}/m)"
         staminaText.text = "${snap.forageStamina}"
         val stColor = if (snap.forageStamina > 0) p.positive else p.warning

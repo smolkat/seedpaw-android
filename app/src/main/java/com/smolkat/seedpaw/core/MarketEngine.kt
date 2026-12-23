@@ -74,7 +74,9 @@ object MarketEngine {
         priceHistory: List<PricePoint>,
         marketSavvyCount: Int,
         nextIdStart: Long,
-        shockMultiplierBps: Long = 10_000L
+        shockMultiplierBps: Long = 10_000L,
+        merchantLevel: Int = 1,
+        savvyBonusBpsOverride: Long? = null
     ): BotTickOutput {
         val rng = SplitMix64(entropySeed xor SplitMix64.mix64(tick * 131L + 7L))
         var nextId = nextIdStart
@@ -179,7 +181,13 @@ object MarketEngine {
             val minYield = minRarity.baseYieldMin + rng.nextLongBound(
                 (minRarity.baseYieldMax - minRarity.baseYieldMin).coerceAtLeast(1L) / 2L + 1L
             )
-            val offer = (minRarity.marketFloorCoins * rng.nextIntRange(105, 145).toLong()) / 100L
+            val bountyMultPct = rng.nextIntRange(108, 148).toLong() + when {
+                merchantLevel >= 50 -> 30L
+                merchantLevel >= 30 -> 20L
+                else -> 0L
+            }
+            val patternBonus = if (pattern != null) (minRarity.marketFloorCoins * pattern.yieldBonusBps.toLong()) / 10_000L else 0L
+            val offer = (((minRarity.marketFloorCoins + patternBonus) * bountyMultPct) / 100L).coerceAtLeast(60L)
             val collectorName = "Collector-${rng.nextIntRange(100, 999)}"
             newBounties.add(
                 TraitBounty(
@@ -251,7 +259,7 @@ object MarketEngine {
                 } else {
                     BotArchetype.ARBITRAGE_FLIPPER
                 }
-                val tax = GameMath.calculateMarketTax(listing.priceCoins, marketSavvyCount)
+                val tax = GameMath.calculateMarketTax(listing.priceCoins, marketSavvyCount, merchantLevel = merchantLevel, savvyBonusBpsOverride = savvyBonusBpsOverride)
                 val net = (listing.priceCoins - tax).coerceAtLeast(0L)
                 filledListingIds.add(listing.id)
                 coinsToPlayer += net

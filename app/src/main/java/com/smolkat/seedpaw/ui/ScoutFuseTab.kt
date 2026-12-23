@@ -217,13 +217,13 @@ class ScoutFuseTab(
                 orientation = LinearLayout.VERTICAL
                 setPadding(UiTheme.dp(context, 12f), 0, 0, 0)
             }
-            meta.addView(UiTheme.label(context, "LATEST COMPANION", 9.5f, p.textSecondary, bold = true))
+            meta.addView(UiTheme.label(context, "LATEST COMPANION • ${cat.traits.rarity.tierTitle.uppercase()}", 9.5f, cat.traits.rarity.colorArgb, bold = true))
             meta.addView(UiTheme.label(context, cat.traits.displayName, 16f, p.textPrimary, bold = true))
-            meta.addView(UiTheme.label(context, "${cat.traits.rarity.displayName} ${cat.traits.pattern.displayName} • +${cat.traits.baseYieldPerMin}/m", 12f, cat.traits.rarity.colorArgb, bold = true))
+            meta.addView(UiTheme.label(context, "${cat.traits.rarity.displayName} ${cat.traits.pattern.displayName} (${cat.traits.pattern.element.badge} ${cat.traits.pattern.element.displayName}) • +${cat.traits.baseYieldPerMin}/m", 11.5f, cat.traits.rarity.colorArgb, bold = true))
             if (EditionConfig.IS_PLAYTESTER) {
                 meta.addView(UiTheme.label(context, cat.canonicalSeed, 10f, p.textSecondary, tabular = true))
             } else {
-                meta.addView(UiTheme.label(context, "Perk: ${cat.traits.perk.displayName} • Tap for details", 10.5f, p.textSecondary))
+                meta.addView(UiTheme.label(context, cat.traits.rarity.tierIdentitySummary(), 10.5f, p.textSecondary))
             }
             row.addView(meta, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
             spot.addView(row)
@@ -436,9 +436,16 @@ class ScoutFuseTab(
         val sameRarity = selectedCats.size == 3 && selectedCats.map { it.traits.rarity }.toSet().size == 1
         val targetTier = if (sameRarity) selectedCats.first().traits.rarity.nextTier() else null
         val alchemists = snap.cats.count { !it.isListed && !it.isSandbox && it.inHabitat && it.traits.perk == PassivePerk.ALCHEMIST }
+        val alchemistDiscBps = GameMath.alchemistDiscountBps(snap.cats)
+        val samePattern = selectedCats.size == 3 && selectedCats.map { it.traits.pattern }.toSet().size == 1
         val cost = if (sameRarity && targetTier != null) {
             val relicDiscount = snap.claimedChapters.sumOf { it.fusionDiscountBps }
-            GameMath.calculateFusionCost(selectedCats.first().traits.rarity, alchemists, useCatalyst && catalysts > 0L, alchemyLevel = snap.skillLevel(SkillType.ALCHEMY), relicFusionDiscountBps = relicDiscount)
+            GameMath.calculateFusionCost(
+                selectedCats.first().traits.rarity, alchemists, useCatalyst && catalysts > 0L,
+                alchemyLevel = snap.skillLevel(SkillType.ALCHEMY),
+                relicFusionDiscountBps = relicDiscount,
+                alchemistDiscountBpsOverride = alchemistDiscBps
+            )
         } else 0L
 
         // Update 3-slot visual altar + target tier preview
@@ -505,7 +512,8 @@ class ScoutFuseTab(
             selectedCats.size < 3 -> "Selected ${selectedCats.size}/3 ${lockedRarity?.displayName ?: ""} — pick ${3 - selectedCats.size} more."
             !sameRarity -> "All 3 selected cats must share the same rarity!"
             targetTier == null -> "Prismatic cats cannot fuse higher."
-            else -> "Ready → 1 ${targetTier.displayName} • Cost: ${GameMath.formatCoins(cost)}c"
+            else -> "Ready → 1 ${targetTier.displayName} • ${GameMath.formatCoins(cost)}c" +
+                if (samePattern) " • ★ Pattern Harmony (+35% Dust & +1 Shard!)" else " (Match 3 patterns for bonus!)"
         }
         fusionStatusTv?.apply {
             text = statusTxt

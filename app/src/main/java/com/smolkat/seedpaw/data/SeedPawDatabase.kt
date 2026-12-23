@@ -6,6 +6,10 @@ import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteOpenHelper
 import android.os.SystemClock
 import com.smolkat.seedpaw.core.BatchScoutOutcome
+import com.smolkat.seedpaw.core.BossArenaResult
+import com.smolkat.seedpaw.core.BossCombatMath
+import com.smolkat.seedpaw.core.BossDifficulty
+import com.smolkat.seedpaw.core.BossLogRecord
 import com.smolkat.seedpaw.core.BotArchetype
 import com.smolkat.seedpaw.core.CatEntity
 import com.smolkat.seedpaw.core.CatGenerator
@@ -14,11 +18,17 @@ import com.smolkat.seedpaw.core.CatOrigin
 import com.smolkat.seedpaw.core.CoatPattern
 import com.smolkat.seedpaw.core.CommodityOrder
 import com.smolkat.seedpaw.core.CommodityType
+import com.smolkat.seedpaw.core.ContractGenerator
+import com.smolkat.seedpaw.core.ContractKind
 import com.smolkat.seedpaw.core.FaucetSinkMetrics
 import com.smolkat.seedpaw.core.FoodTier
 import com.smolkat.seedpaw.core.GameMath
 import com.smolkat.seedpaw.core.GamePhasePreset
 import com.smolkat.seedpaw.core.GameSnapshot
+import com.smolkat.seedpaw.core.GearMath
+import com.smolkat.seedpaw.core.GearSlot
+import com.smolkat.seedpaw.core.GearTemplate
+import com.smolkat.seedpaw.core.GuildContract
 import com.smolkat.seedpaw.core.LedgerAudit
 import com.smolkat.seedpaw.core.LedgerEntry
 import com.smolkat.seedpaw.core.LedgerTxType
@@ -34,6 +44,7 @@ import com.smolkat.seedpaw.core.MintedCatOutcome
 import com.smolkat.seedpaw.core.OfflineReport
 import com.smolkat.seedpaw.core.OrderSide
 import com.smolkat.seedpaw.core.OrderStatus
+import com.smolkat.seedpaw.core.OwnedGearItem
 import com.smolkat.seedpaw.core.PassivePerk
 import com.smolkat.seedpaw.core.PricePoint
 import com.smolkat.seedpaw.core.Rarity
@@ -85,7 +96,54 @@ class SeedPawDatabase(context: Context) :
                 selected_biome TEXT NOT NULL DEFAULT 'SUNLIT_MEADOW',
                 sound_muted INTEGER NOT NULL DEFAULT 0,
                 total_scouts INTEGER NOT NULL DEFAULT 0,
-                bosses_calmed INTEGER NOT NULL DEFAULT 0
+                bosses_calmed INTEGER NOT NULL DEFAULT 0,
+                essence_dust INTEGER NOT NULL DEFAULT 0,
+                boss_trophies INTEGER NOT NULL DEFAULT 0,
+                ascension_stars INTEGER NOT NULL DEFAULT 0,
+                selected_boss_diff TEXT NOT NULL DEFAULT 'NORMAL'
+            )
+            """.trimIndent()
+        )
+        db.execSQL(
+            """
+            CREATE TABLE gear_inventory (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                template TEXT NOT NULL,
+                temper_level INTEGER NOT NULL DEFAULT 0,
+                is_equipped INTEGER NOT NULL DEFAULT 0
+            )
+            """.trimIndent()
+        )
+        db.execSQL(
+            """
+            CREATE TABLE boss_logs (
+                boss TEXT PRIMARY KEY,
+                kills_normal INTEGER NOT NULL DEFAULT 0,
+                kills_fierce INTEGER NOT NULL DEFAULT 0,
+                kills_ascended INTEGER NOT NULL DEFAULT 0,
+                kills_mythic INTEGER NOT NULL DEFAULT 0,
+                best_time_ms INTEGER NOT NULL DEFAULT 0,
+                dry_streak INTEGER NOT NULL DEFAULT 0,
+                unique_unlocked INTEGER NOT NULL DEFAULT 0
+            )
+            """.trimIndent()
+        )
+        db.execSQL(
+            """
+            CREATE TABLE guild_contracts (
+                slot INTEGER PRIMARY KEY,
+                kind TEXT NOT NULL,
+                title TEXT NOT NULL,
+                target INTEGER NOT NULL,
+                progress INTEGER NOT NULL DEFAULT 0,
+                reward_coins INTEGER NOT NULL,
+                reward_shards INTEGER NOT NULL DEFAULT 0,
+                reward_dust INTEGER NOT NULL DEFAULT 0,
+                reward_trophies INTEGER NOT NULL DEFAULT 0,
+                reward_xp INTEGER NOT NULL,
+                skill TEXT NOT NULL,
+                tier INTEGER NOT NULL,
+                claimed INTEGER NOT NULL DEFAULT 0
             )
             """.trimIndent()
         )
@@ -324,6 +382,56 @@ class SeedPawDatabase(context: Context) :
                 """.trimIndent()
             )
         }
+        if (oldVersion < 6) {
+            db.execSQL("ALTER TABLE wallet_state ADD COLUMN essence_dust INTEGER NOT NULL DEFAULT 0")
+            db.execSQL("ALTER TABLE wallet_state ADD COLUMN boss_trophies INTEGER NOT NULL DEFAULT 0")
+            db.execSQL("ALTER TABLE wallet_state ADD COLUMN ascension_stars INTEGER NOT NULL DEFAULT 0")
+            db.execSQL("ALTER TABLE wallet_state ADD COLUMN selected_boss_diff TEXT NOT NULL DEFAULT 'NORMAL'")
+            db.execSQL(
+                """
+                CREATE TABLE IF NOT EXISTS gear_inventory (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    template TEXT NOT NULL,
+                    temper_level INTEGER NOT NULL DEFAULT 0,
+                    is_equipped INTEGER NOT NULL DEFAULT 0
+                )
+                """.trimIndent()
+            )
+            db.execSQL(
+                """
+                CREATE TABLE IF NOT EXISTS boss_logs (
+                    boss TEXT PRIMARY KEY,
+                    kills_normal INTEGER NOT NULL DEFAULT 0,
+                    kills_fierce INTEGER NOT NULL DEFAULT 0,
+                    kills_ascended INTEGER NOT NULL DEFAULT 0,
+                    kills_mythic INTEGER NOT NULL DEFAULT 0,
+                    best_time_ms INTEGER NOT NULL DEFAULT 0,
+                    dry_streak INTEGER NOT NULL DEFAULT 0,
+                    unique_unlocked INTEGER NOT NULL DEFAULT 0
+                )
+                """.trimIndent()
+            )
+            db.execSQL(
+                """
+                CREATE TABLE IF NOT EXISTS guild_contracts (
+                    slot INTEGER PRIMARY KEY,
+                    kind TEXT NOT NULL,
+                    title TEXT NOT NULL,
+                    target INTEGER NOT NULL,
+                    progress INTEGER NOT NULL DEFAULT 0,
+                    reward_coins INTEGER NOT NULL,
+                    reward_shards INTEGER NOT NULL DEFAULT 0,
+                    reward_dust INTEGER NOT NULL DEFAULT 0,
+                    reward_trophies INTEGER NOT NULL DEFAULT 0,
+                    reward_xp INTEGER NOT NULL,
+                    skill TEXT NOT NULL,
+                    tier INTEGER NOT NULL,
+                    claimed INTEGER NOT NULL DEFAULT 0
+                )
+                """.trimIndent()
+            )
+            ensureStarterGearAndContracts(db, 0x5EED_CAFE_B0BA_2026L)
+        }
     }
 
     private fun seedInitialWorld(db: SQLiteDatabase) {
@@ -356,8 +464,13 @@ class SeedPawDatabase(context: Context) :
             put("sound_muted", 0)
             put("total_scouts", 0)
             put("bosses_calmed", 0)
+            put("essence_dust", 25L)
+            put("boss_trophies", 0L)
+            put("ascension_stars", 0)
+            put("selected_boss_diff", BossDifficulty.NORMAL.name)
         }
         db.insertOrThrow("wallet_state", null, w)
+        ensureStarterGearAndContracts(db, initialEntropy)
         for (s in SkillType.entries) {
             db.insertOrThrow("skill_xp", null, ContentValues().apply {
                 put("skill", s.name)
@@ -442,10 +555,10 @@ class SeedPawDatabase(context: Context) :
         }
 
         val initialBounties = listOf(
-            Triple(Rarity.COMMON, CoatPattern.TABBY, 140L),
-            Triple(Rarity.UNCOMMON, CoatPattern.CALICO, 310L),
-            Triple(Rarity.RARE, null, 720L),
-            Triple(Rarity.MYTHIC, CoatPattern.TABBY, 7_600L)
+            Triple(Rarity.COMMON, CoatPattern.TABBY, 135L),
+            Triple(Rarity.UNCOMMON, CoatPattern.CALICO, 390L),
+            Triple(Rarity.RARE, null, 1_120L),
+            Triple(Rarity.MYTHIC, CoatPattern.TABBY, 14_200L)
         )
         initialBounties.forEachIndexed { idx, (rar, pat, offer) ->
             db.insertOrThrow("trait_bounties", null, ContentValues().apply {
@@ -496,6 +609,10 @@ class SeedPawDatabase(context: Context) :
         var soundMuted = false
         var totalScouts = 0
         var bossesCalmed = 0
+        var essenceDust = 0L
+        var bossTrophies = 0L
+        var ascensionStars = 0
+        var selectedBossDiff = BossDifficulty.NORMAL
 
         db.rawQuery("SELECT * FROM wallet_state WHERE id = 1", null).use { c ->
             if (c.moveToFirst()) {
@@ -535,10 +652,21 @@ class SeedPawDatabase(context: Context) :
                 if (scoutsIdx >= 0) totalScouts = c.getInt(scoutsIdx)
                 val bossIdx = c.getColumnIndex("bosses_calmed")
                 if (bossIdx >= 0) bossesCalmed = c.getInt(bossIdx)
+                val dustIdx = c.getColumnIndex("essence_dust")
+                if (dustIdx >= 0) essenceDust = c.getLong(dustIdx)
+                val trIdx = c.getColumnIndex("boss_trophies")
+                if (trIdx >= 0) bossTrophies = c.getLong(trIdx)
+                val ascIdx = c.getColumnIndex("ascension_stars")
+                if (ascIdx >= 0) ascensionStars = c.getInt(ascIdx)
+                val diffIdx = c.getColumnIndex("selected_boss_diff")
+                if (diffIdx >= 0 && !c.isNull(diffIdx)) {
+                    selectedBossDiff = runCatching { BossDifficulty.valueOf(c.getString(diffIdx)) }.getOrDefault(BossDifficulty.NORMAL)
+                }
             }
         }
         val skillXp = querySkillXp(db)
         val caretakingLv = SkillMath.levelForXp(skillXp[SkillType.CARETAKING] ?: 0L)
+        val alchemyLv = SkillMath.levelForXp(skillXp[SkillType.ALCHEMY] ?: 0L)
         val merchantLv = SkillMath.levelForXp(skillXp[SkillType.MERCHANTING] ?: 0L)
         val maxPurr = SkillMath.maxPurrHearts(caretakingLv)
         val gearLevels = queryForageGear(db)
@@ -546,6 +674,10 @@ class SeedPawDatabase(context: Context) :
         val relicYieldBps = claimedChapters.sumOf { it.yieldBonusBps }
         val heroBellRank = gearLevels[ForageGear.HERO_BELL] ?: 0
         val maxForageStamina = SkillMath.maxForageStamina(claimedChapters)
+        val gearInventory = queryGearInventory(db)
+        val loadout = GearMath.summarizeLoadout(gearInventory)
+        val bossLogs = queryBossLogs(db)
+        val contracts = queryContracts(db)
 
         val commodities = mutableMapOf<CommodityType, Long>()
         for (ct in CommodityType.entries) commodities[ct] = 0L
@@ -586,11 +718,12 @@ class SeedPawDatabase(context: Context) :
             FaucetSinkMetrics(0L, 0L, 0L, 0L, 0, totalFusions, totalCatsBurned)
         }
         val savvyCount = cats.count { !it.isListed && !it.isSandbox && it.inHabitat && it.traits.perk == PassivePerk.MARKET_SAVVY }
+        val savvyDiscountBps = GameMath.marketSavvyDiscountBps(cats)
         val habitatCapacity = GameMath.habitatCapacity(toys.size, extraHabitatSlots)
         val activeHabitatCount = cats.count { !it.isListed && !it.isSandbox && it.inHabitat }
         val (completedQuests, claimedQuests) = queryQuests(db)
         val claimedMilestones = queryClaimedMilestones(db)
-        val harmonyBps = GameMath.calculateHarmonyBonusBps(cats)
+        val harmonyBps = GameMath.calculateHarmonyBonusBps(cats, alchemyLv)
         val resolvedLastScouted = lastScouted ?: lastScoutedCatId?.let { id -> cats.firstOrNull { it.id == id } }
 
         return GameSnapshot(
@@ -607,7 +740,10 @@ class SeedPawDatabase(context: Context) :
                 includeOfflineBonus = false,
                 caretakingLevel = caretakingLv,
                 relicYieldBps = relicYieldBps,
-                heroBellRank = heroBellRank
+                heroBellRank = heroBellRank,
+                gearYieldBps = loadout.totalStats.yieldBonusBps.toLong(),
+                ascensionStars = ascensionStars,
+                alchemyLevel = alchemyLv
             ),
             habitatAppeal = GameMath.calculateHabitatAppeal(if (foodRemaining > 0) activeFood else null, toys),
             epicPity = epicPity,
@@ -621,7 +757,7 @@ class SeedPawDatabase(context: Context) :
             metrics = metrics,
             ledgerAudit = audit,
             marketSavvyCount = savvyCount,
-            effectiveTaxBps = GameMath.effectiveMarketTaxBps(savvyCount, merchantLevel = merchantLv),
+            effectiveTaxBps = GameMath.effectiveMarketTaxBps(savvyCount, merchantLevel = merchantLv, savvyBonusBpsOverride = savvyDiscountBps),
             themeMode = themeMode,
             pendingOfflineReport = pendingOffline,
             lastScoutedCat = resolvedLastScouted,
@@ -647,7 +783,14 @@ class SeedPawDatabase(context: Context) :
             totalScouts = totalScouts,
             bossesCalmed = bossesCalmed,
             gearLevels = gearLevels,
-            claimedChapters = claimedChapters
+            claimedChapters = claimedChapters,
+            essenceDust = essenceDust,
+            bossTrophies = bossTrophies,
+            ascensionStars = ascensionStars,
+            gearInventory = gearInventory,
+            bossLogs = bossLogs,
+            contracts = contracts,
+            selectedBossDiff = selectedBossDiff
         )
     }
 
@@ -678,6 +821,10 @@ class SeedPawDatabase(context: Context) :
         db.rawQuery("SELECT COUNT(*) FROM catdex_stamps", null).use { c ->
             if (c.moveToFirst()) stampCount = c.getInt(0)
         }
+        val caretakingLv = getSkillLevel(db, SkillType.CARETAKING)
+        val relicYieldBps = queryClaimedChapters(db).sumOf { it.yieldBonusBps }
+        val gearYieldBps = GearMath.summarizeLoadout(queryGearInventory(db)).totalStats.yieldBonusBps.toLong()
+        val wallet = readWallet(db)
         val report = GameMath.calculateOfflineReport(
             lastWallMillis = lastWall,
             nowWallMillis = nowWall,
@@ -688,7 +835,11 @@ class SeedPawDatabase(context: Context) :
             activeFood = if (foodRemaining > 0) activeFood else null,
             foodRemainingMinutes = foodRemaining,
             catdexStampCount = stampCount,
-            entropySeed = entropy
+            entropySeed = entropy,
+            caretakingLevel = caretakingLv,
+            relicYieldBps = relicYieldBps,
+            gearYieldBps = gearYieldBps,
+            ascensionStars = wallet.ascensionStars
         )
         return if (report.coinsEarned > 0L || report.shardsEarned > 0L || report.baitFound > 0L) report else null
     }
@@ -704,9 +855,10 @@ class SeedPawDatabase(context: Context) :
 
         val caretakingLv = getSkillLevel(db, SkillType.CARETAKING)
         val maxPurr = SkillMath.maxPurrHearts(caretakingLv)
+        val maxStam = SkillMath.maxForageStamina(queryClaimedChapters(db))
         db.execSQL(
             "UPDATE wallet_state SET coins = ?, shards = ?, food_remaining_min = ?, active_food = ?, purr_energy = ?, forage_stamina = ?, last_wall_ms = ?, last_elapsed_ms = ? WHERE id = 1",
-            arrayOf<Any?>(newCoins, newShards, newFoodMin, if (newFoodMin > 0) wallet.activeFood else null, maxPurr, SkillMath.MAX_FORAGE_STAMINA, nowWall, nowElapsed)
+            arrayOf<Any?>(newCoins, newShards, newFoodMin, if (newFoodMin > 0) wallet.activeFood else null, maxPurr, maxStam, nowWall, nowElapsed)
         )
         if (report.baitFound > 0L) {
             val curBait = getCommodityQty(db, CommodityType.BAIT_TICKET)
@@ -729,15 +881,32 @@ class SeedPawDatabase(context: Context) :
         val toys = queryToys(db)
         val stampCount = queryStampCount(db)
         val caretakingLv = getSkillLevel(db, SkillType.CARETAKING)
+        val alchemyLv = getSkillLevel(db, SkillType.ALCHEMY)
         val maxPurr = SkillMath.maxPurrHearts(caretakingLv)
-        val ypm = GameMath.calculateTotalYieldPerMin(cats, toys, stampCount, includeOfflineBonus = false, caretakingLevel = caretakingLv)
-        val fedBonus = if (ypm > 0L && wallet.foodRemainingMin > 0 && wallet.activeFood != null) (ypm * 25L) / 100L else 0L
+        val claimedChapters = queryClaimedChapters(db)
+        val maxStam = SkillMath.maxForageStamina(claimedChapters)
+        val relicYieldBps = claimedChapters.sumOf { it.yieldBonusBps }
+        val heroBellRank = queryForageGear(db)[ForageGear.HERO_BELL] ?: 0
+        val gearYieldBps = GearMath.summarizeLoadout(queryGearInventory(db)).totalStats.yieldBonusBps.toLong()
+        val ypm = GameMath.calculateTotalYieldPerMin(
+            cats, toys, stampCount,
+            includeOfflineBonus = false,
+            caretakingLevel = caretakingLv,
+            relicYieldBps = relicYieldBps,
+            heroBellRank = heroBellRank,
+            gearYieldBps = gearYieldBps,
+            ascensionStars = wallet.ascensionStars,
+            alchemyLevel = alchemyLv
+        )
+        val activeFoodObj = if (wallet.foodRemainingMin > 0) wallet.activeFood?.let { runCatching { FoodTier.valueOf(it) }.getOrNull() } else null
+        val foodPct = activeFoodObj?.yieldBonusPct?.toLong() ?: 0L
+        val fedBonus = if (ypm > 0L && foodPct > 0L) (ypm * foodPct) / 100L else 0L
         val partyMult = if (wallet.partyRemainingMin > 0) 2L else 1L
         val earned = ((ypm + fedBonus) * partyMult).coerceAtLeast(0L)
         val newFoodMin = (wallet.foodRemainingMin - 1).coerceAtLeast(0)
         val newPartyMin = (wallet.partyRemainingMin - 1).coerceAtLeast(0)
         val newPurr = (wallet.purrEnergy + 1).coerceAtMost(maxPurr)
-        val newStamina = (wallet.forageStamina + 1).coerceAtMost(SkillMath.MAX_FORAGE_STAMINA)
+        val newStamina = (wallet.forageStamina + 1).coerceAtMost(maxStam)
         val newCoins = wallet.coins + earned
 
         if (updateClock) {
@@ -777,9 +946,9 @@ class SeedPawDatabase(context: Context) :
         val stampCount = queryStampCount(db)
         val caretakingLv = getSkillLevel(db, SkillType.CARETAKING)
         val ypm = GameMath.calculateTotalYieldPerMin(cats, toys, stampCount, includeOfflineBonus = false, caretakingLevel = caretakingLv)
-        val giftCoins = GameMath.calculatePurrGiftCoins(ypm)
+        val giftCoins = GameMath.calculatePurrGiftCoins(ypm, caretakingLv)
         val nextEntropy = SplitMix64.mix64(wallet.entropyCursor xor System.nanoTime())
-        val bonusBait = SplitMix64(nextEntropy).nextChanceBps(1200)
+        val bonusBait = SplitMix64(nextEntropy).nextChanceBps(900)
         val nextStage = if (wallet.tutorialStage == 0) 1 else wallet.tutorialStage
         val nowWall = System.currentTimeMillis()
         db.execSQL(
@@ -790,6 +959,7 @@ class SeedPawDatabase(context: Context) :
             putCommodityQty(db, CommodityType.BAIT_TICKET, getCommodityQty(db, CommodityType.BAIT_TICKET) + 1L)
         }
         awardSkillXp(db, SkillType.CARETAKING, 25L)
+        advanceContracts(db, ContractKind.PET_CARE, 1)
         appendLedger(db, nowWall, LedgerTxType.PURR_GIFT, giftCoins, 0L, "purr-gift")
         giftCoins to bonusBait
     }
@@ -857,8 +1027,11 @@ class SeedPawDatabase(context: Context) :
             throw IllegalStateException("Need ${GameMath.formatCoins(tier.costCoins)} Coins")
         }
         val nowWall = System.currentTimeMillis()
-        val staminaAdded = tier.ordinal + 2
         val maxStam = SkillMath.maxForageStamina(queryClaimedChapters(db))
+        val curFood = wallet.activeFood?.let { runCatching { FoodTier.valueOf(it) }.getOrNull() }
+        // Stop Kibble infinite-stamina printing: only restore stamina when bowl is low (<= 20m) or upgrading tier!
+        val eligibleForStamina = wallet.foodRemainingMin <= 20 || (curFood != null && tier.ordinal > curFood.ordinal)
+        val staminaAdded = if (eligibleForStamina) tier.staminaGain else 0
         val newStamina = (wallet.forageStamina + staminaAdded).coerceAtMost(maxStam)
         val nextStage = if (wallet.tutorialStage == 1) 2 else wallet.tutorialStage
         db.execSQL(
@@ -1046,6 +1219,7 @@ class SeedPawDatabase(context: Context) :
         )
         putCommodityQty(db, CommodityType.CATNIP_SHARD, runningShards)
         awardSkillXp(db, SkillType.ALCHEMY, (if (astral) 50L else 20L) * count.toLong())
+        advanceContracts(db, ContractKind.SCOUT_CAT, count)
         markQuestCompleted(db, StarterQuest.SCOUT_ONE)
         return BatchScoutOutcome(mintedList, tier)
     }
@@ -1156,9 +1330,15 @@ class SeedPawDatabase(context: Context) :
         val alchemyLv = getSkillLevel(db, SkillType.ALCHEMY)
         val relicDiscountBps = queryClaimedChapters(db).sumOf { it.fusionDiscountBps }
         val alchemistCount = allCats.count { !it.isListed && !it.isSandbox && it.inHabitat && it.traits.perk == PassivePerk.ALCHEMIST }
+        val alchemistDiscBps = GameMath.alchemistDiscountBps(allCats)
         val catalystQty = getCommodityQty(db, CommodityType.FUSION_CATALYST)
         val actuallyUseCatalyst = useCatalyst && catalystQty > 0L
-        val cost = GameMath.calculateFusionCost(rarity, alchemistCount, actuallyUseCatalyst, alchemyLevel = alchemyLv, relicFusionDiscountBps = relicDiscountBps)
+        val cost = GameMath.calculateFusionCost(
+            rarity, alchemistCount, actuallyUseCatalyst,
+            alchemyLevel = alchemyLv,
+            relicFusionDiscountBps = relicDiscountBps,
+            alchemistDiscountBpsOverride = alchemistDiscBps
+        )
         if (wallet.coins < cost) {
             throw IllegalStateException("Need ${GameMath.formatCoins(cost)} Coins for fusion")
         }
@@ -1171,16 +1351,25 @@ class SeedPawDatabase(context: Context) :
                 SplitMix64.mix64(selected[2].traits.rawSeed * 3L)
         )
         val minted = CatGenerator.findSeedMeetingRarity(combinedEntropy, targetRarity, targetRarity)
+        val patternHarmonyHit = selected.map { it.traits.pattern }.toSet().size == 1
 
         // Permanently retire (burn) the 3 input cats
         for (cat in selected) {
             db.delete("cats", "id = ?", arrayOf(cat.id.toString()))
         }
-        val catalystRefunded = actuallyUseCatalyst && alchemyLv >= 4 && SplitMix64(combinedEntropy xor 0xCA7AL).nextChanceBps(1500)
+        val refundBps = when {
+            alchemyLv >= 50 -> 3_500
+            alchemyLv >= 4 -> 2_000
+            else -> 0
+        }
+        val catalystRefunded = actuallyUseCatalyst && refundBps > 0 && SplitMix64(combinedEntropy xor 0xCA7AL).nextChanceBps(refundBps)
         if (actuallyUseCatalyst && !catalystRefunded) {
             putCommodityQty(db, CommodityType.FUSION_CATALYST, catalystQty - 1L)
         }
-        val bonusShards = if (alchemyLv >= 13) maxOf(1L, targetRarity.shardBonus / 2L) else 0L
+        val baseBonusShards = if (alchemyLv >= 13) maxOf(1L, targetRarity.shardBonus / 2L) else 0L
+        val bonusShards = baseBonusShards + if (patternHarmonyHit) 1L else 0L
+        val baseDust = (6L + rarity.ordinal.toLong() * 10L) * (if (alchemyLv >= 50) 2L else 1L)
+        val bonusDust = if (patternHarmonyHit) (baseDust * 135L) / 100L else baseDust
         val nextShards = wallet.shards + bonusShards
         val putInHab = hasHabitatSpace(db, wallet.extraHabitatSlots)
         val id = insertCatRow(
@@ -1188,26 +1377,27 @@ class SeedPawDatabase(context: Context) :
             nowWall, CatOrigin.FUSION.label, inHabitat = putInHab, isSandbox = false
         )
         db.execSQL(
-            "UPDATE wallet_state SET coins = ?, shards = ?, entropy_cursor = ?, total_fusions = total_fusions + 1, total_cats_burned = total_cats_burned + 3, last_scouted_cat_id = ? WHERE id = 1",
-            arrayOf<Any?>(wallet.coins - cost, nextShards, combinedEntropy, id)
+            "UPDATE wallet_state SET coins = ?, shards = ?, essence_dust = essence_dust + ?, entropy_cursor = ?, total_fusions = total_fusions + 1, total_cats_burned = total_cats_burned + 3, last_scouted_cat_id = ? WHERE id = 1",
+            arrayOf<Any?>(wallet.coins - cost, nextShards, bonusDust, combinedEntropy, id)
         )
         if (bonusShards > 0L) {
             putCommodityQty(db, CommodityType.CATNIP_SHARD, nextShards)
         }
 
         val alchemyXp = when (rarity) {
-            Rarity.COMMON -> 90L
-            Rarity.UNCOMMON -> 240L
-            Rarity.RARE -> 700L
-            Rarity.EPIC -> 1900L
-            else -> 5200L
+            Rarity.COMMON -> 95L
+            Rarity.UNCOMMON -> 260L
+            Rarity.RARE -> 740L
+            Rarity.EPIC -> 2_000L
+            else -> 5_500L
         }
         awardSkillXp(db, SkillType.ALCHEMY, alchemyXp)
+        advanceContracts(db, ContractKind.FUSE_CAT, 1)
         val isNewStamp = stampCatdex(db, minted.catdexKey, minted.canonicalSeed, nowWall)
         appendLedger(db, nowWall, LedgerTxType.FUSION_COST, -cost, bonusShards, minted.canonicalSeed)
         markQuestCompleted(db, StarterQuest.FUSE_CATS)
         val cat = CatEntity(id, minted.canonicalSeed, minted, minted.displayName, nowWall, CatOrigin.FUSION.label, false, putInHab, false)
-        MintedCatOutcome(cat, isNewStamp)
+        MintedCatOutcome(cat, isNewStamp, bonusDust = bonusDust, patternHarmonyHit = patternHarmonyHit)
     }
 
     /**
@@ -1339,6 +1529,7 @@ class SeedPawDatabase(context: Context) :
 
         if (matchedQty > 0L) {
             markQuestCompleted(db, StarterQuest.TRADE_MARKET)
+            advanceContracts(db, ContractKind.MARKET_TRADE, 1)
             db.execSQL("UPDATE wallet_state SET total_trades = total_trades + 1 WHERE id = 1")
             awardSkillXp(db, SkillType.MERCHANTING, (15L * fillsCount + matchedQty * 3L).coerceAtMost(250L))
             db.insertOrThrow("trade_events", null, ContentValues().apply {
@@ -1422,6 +1613,7 @@ class SeedPawDatabase(context: Context) :
             appendLedger(db, nowWall, LedgerTxType.BOUNTY_FILL, matchingBounty.offerCoins, 0L, cat.canonicalSeed)
             appendLedger(db, nowWall, LedgerTxType.MARKET_TAX_BURN, -tax, 0L, "bounty-tax-${matchingBounty.id}")
             markQuestCompleted(db, StarterQuest.TRADE_MARKET)
+            advanceContracts(db, ContractKind.MARKET_TRADE, 1)
             db.execSQL("UPDATE wallet_state SET total_trades = total_trades + 1 WHERE id = 1")
             awardSkillXp(db, SkillType.MERCHANTING, 75L)
             db.insertOrThrow("trade_events", null, ContentValues().apply {
@@ -1485,6 +1677,7 @@ class SeedPawDatabase(context: Context) :
         stampCatdex(db, listing.traits.catdexKey, listing.traits.canonicalSeed, nowWall)
         appendLedger(db, nowWall, LedgerTxType.MARKET_BUY, -listing.priceCoins, 0L, listing.traits.canonicalSeed)
         markQuestCompleted(db, StarterQuest.TRADE_MARKET)
+        advanceContracts(db, ContractKind.MARKET_TRADE, 1)
         db.execSQL("UPDATE wallet_state SET total_trades = total_trades + 1 WHERE id = 1")
         awardSkillXp(db, SkillType.MERCHANTING, 50L)
         db.insertOrThrow("trade_events", null, ContentValues().apply {
@@ -1594,6 +1787,7 @@ class SeedPawDatabase(context: Context) :
         appendLedger(db, nowWall, LedgerTxType.BOUNTY_FILL, bounty.offerCoins, 0L, cat.canonicalSeed)
         appendLedger(db, nowWall, LedgerTxType.MARKET_TAX_BURN, -tax, 0L, "bounty-tax-$bountyId")
         markQuestCompleted(db, StarterQuest.TRADE_MARKET)
+        advanceContracts(db, ContractKind.MARKET_TRADE, 1)
         db.execSQL("UPDATE wallet_state SET total_trades = total_trades + 1 WHERE id = 1")
         awardSkillXp(db, SkillType.MERCHANTING, 90L)
         db.insertOrThrow("trade_events", null, ContentValues().apply {
@@ -1630,6 +1824,7 @@ class SeedPawDatabase(context: Context) :
             val bounties = queryBounties(db)
             val history = queryPriceHistory(db)
 
+            val savvyDiscountBps = GameMath.marketSavvyDiscountBps(cats)
             val output = MarketEngine.simulateBotTick(
                 tick = currentTick,
                 entropySeed = wallet.entropyCursor,
@@ -1639,7 +1834,9 @@ class SeedPawDatabase(context: Context) :
                 priceHistory = history,
                 marketSavvyCount = savvyCount,
                 nextIdStart = currentTick * 1000L,
-                shockMultiplierBps = shock
+                shockMultiplierBps = shock,
+                merchantLevel = merchantLv,
+                savvyBonusBpsOverride = savvyDiscountBps
             )
 
             // Prune stale AI orders (3-tick quote refresh keeps book tight and uncrossed)
@@ -1888,6 +2085,9 @@ class SeedPawDatabase(context: Context) :
         db.delete("claimed_milestones", null, null)
         db.delete("claimed_chapters", null, null)
         db.delete("forage_gear", null, null)
+        db.delete("gear_inventory", null, null)
+        db.delete("boss_logs", null, null)
+        db.delete("guild_contracts", null, null)
         db.delete("cat_listings", "is_player = 1", null)
         db.delete("commodity_orders", "is_player = 1", null)
         db.delete("trait_bounties", "is_player = 1", null)
@@ -1978,7 +2178,8 @@ class SeedPawDatabase(context: Context) :
                 extra_habitat_slots = ?, last_scouted_cat_id = NULL,
                 purr_energy = ?, party_remaining_min = 0, total_trades = ?,
                 forage_stamina = ?, tutorial_stage = ?, selected_biome = ?,
-                total_scouts = ?, bosses_calmed = ?
+                total_scouts = ?, bosses_calmed = ?,
+                essence_dust = ?, boss_trophies = ?, ascension_stars = ?, selected_boss_diff = ?
             WHERE id = 1
             """.trimIndent(),
             arrayOf<Any?>(
@@ -1986,9 +2187,62 @@ class SeedPawDatabase(context: Context) :
                 food.name, food.durationMinutes, nowWall, nowElapsed,
                 currentTheme, fusions, fusions * 3, extraSlots, presetPurr, trades,
                 SkillMath.MAX_FORAGE_STAMINA + if (preset.ordinal >= 2) 2 else if (preset == GamePhasePreset.MID) 1 else 0,
-                presetTutStage, presetBiome.name, presetScouts, presetBosses
+                presetTutStage, presetBiome.name, presetScouts, presetBosses,
+                when (preset) {
+                    GamePhasePreset.EARLY -> 25L
+                    GamePhasePreset.MID -> 90L
+                    GamePhasePreset.LATE -> 280L
+                    GamePhasePreset.ENDGAME -> 850L
+                },
+                when (preset) {
+                    GamePhasePreset.EARLY -> 0L
+                    GamePhasePreset.MID -> 4L
+                    GamePhasePreset.LATE -> 12L
+                    GamePhasePreset.ENDGAME -> 28L
+                },
+                when (preset) {
+                    GamePhasePreset.ENDGAME -> 2
+                    GamePhasePreset.LATE -> 1
+                    else -> 0
+                },
+                BossDifficulty.NORMAL.name
             )
         )
+        ensureStarterGearAndContracts(db, seedBase)
+        when (preset) {
+            GamePhasePreset.EARLY -> Unit
+            GamePhasePreset.MID -> {
+                insertGearRow(db, GearTemplate.COPPER_PAWBLADE, 2, true)
+                insertGearRow(db, GearTemplate.MOSS_VEST, 2, true)
+                insertGearRow(db, GearTemplate.CLOVER_BOOTS, 2, true)
+                insertGearRow(db, GearTemplate.BRAMBLEFANG_DAGGER, 1, false)
+                db.execSQL("UPDATE gear_inventory SET is_equipped = 0 WHERE template IN ('TWIG_PAWSTAFF','LINEN_CAPE')")
+                db.execSQL("INSERT OR REPLACE INTO boss_logs (boss, kills_normal, kills_fierce, kills_ascended, kills_mythic, best_time_ms, dry_streak, unique_unlocked) VALUES ('BRAMBLE_BADGER', 3, 1, 0, 0, 14500, 1, 1)")
+            }
+            GamePhasePreset.LATE -> {
+                db.delete("gear_inventory", null, null)
+                insertGearRow(db, GearTemplate.STARFORGED_HALBERD, 3, true)
+                insertGearRow(db, GearTemplate.TOADKING_MANTLE, 3, true)
+                insertGearRow(db, GearTemplate.SILVER_CHARM, 2, true)
+                insertGearRow(db, GearTemplate.CRAB_TIDE_LANTERN, 2, true)
+                insertGearRow(db, GearTemplate.SILVER_REAPER, 1, false)
+                db.execSQL("INSERT OR REPLACE INTO boss_logs (boss, kills_normal, kills_fierce, kills_ascended, kills_mythic, best_time_ms, dry_streak, unique_unlocked) VALUES ('BRAMBLE_BADGER', 4, 3, 1, 0, 11200, 0, 1)")
+                db.execSQL("INSERT OR REPLACE INTO boss_logs (boss, kills_normal, kills_fierce, kills_ascended, kills_mythic, best_time_ms, dry_streak, unique_unlocked) VALUES ('TRUFFLE_TOAD_KING', 3, 2, 1, 0, 15800, 2, 1)")
+                db.execSQL("INSERT OR REPLACE INTO boss_logs (boss, kills_normal, kills_fierce, kills_ascended, kills_mythic, best_time_ms, dry_streak, unique_unlocked) VALUES ('LANTERN_CRAB_BARON', 2, 1, 0, 0, 18900, 0, 1)")
+            }
+            GamePhasePreset.ENDGAME -> {
+                db.delete("gear_inventory", null, null)
+                insertGearRow(db, GearTemplate.ASTRAL_SCEPTER, 5, true)
+                insertGearRow(db, GearTemplate.PRISMATIC_AEGIS, 5, true)
+                insertGearRow(db, GearTemplate.STARDUST_CROWN, 4, true)
+                insertGearRow(db, GearTemplate.CRAB_TIDE_LANTERN, 4, true)
+                insertGearRow(db, GearTemplate.BRAMBLEFANG_DAGGER, 3, false)
+                insertGearRow(db, GearTemplate.TOADKING_MANTLE, 3, false)
+                for (b in GuardianBoss.entries) {
+                    db.execSQL("INSERT OR REPLACE INTO boss_logs (boss, kills_normal, kills_fierce, kills_ascended, kills_mythic, best_time_ms, dry_streak, unique_unlocked) VALUES (?, 5, 4, 3, 1, 9800, 0, 1)", arrayOf<Any?>(b.name))
+                }
+            }
+        }
         val gearRank = when (preset) {
             GamePhasePreset.EARLY -> 0
             GamePhasePreset.MID -> 2
@@ -2132,13 +2386,14 @@ class SeedPawDatabase(context: Context) :
         )
     }
 
-    /** Completes an active 2D Forage Expedition + mild Guardian Boss encounter, scaling loot by gear & soothing bonus. */
+    /** Completes an active 2D Forage Expedition with hazards, AFK guard, Gear/Food/Rarity bonuses & Dust drops. */
     fun completeForageRun(
         biome: ForageBiome,
         nodesHit: Int,
         maxCombo: Int,
         bossDamagePct: Int = 0,
-        bossCalmed: Boolean = false
+        bossCalmed: Boolean = false,
+        hazardsHit: Int = 0
     ): Result<ForageExpeditionResult> = inTx { db ->
         val wallet = readWallet(db)
         val foragingLv = getSkillLevel(db, SkillType.FORAGING)
@@ -2146,55 +2401,80 @@ class SeedPawDatabase(context: Context) :
             throw IllegalStateException("Unlock ${biome.displayName} at Foraging Lv ${biome.reqForagingLevel}")
         }
         if (wallet.forageStamina < biome.staminaCost) {
-            throw IllegalStateException("Low Stamina (${wallet.forageStamina}/${biome.staminaCost}) — refill Food Bowl!")
+            throw IllegalStateException("Low Stamina (${wallet.forageStamina}/${biome.staminaCost}) — rest or eat a higher meal!")
         }
 
-        val hits = nodesHit.coerceIn(1, 28)
-        val combo = maxCombo.coerceIn(0, 20)
-        val gears = queryForageGear(db)
-        val netRank = gears[ForageGear.BUTTERFLY_NET] ?: 0
-        val bellRank = gears[ForageGear.HERO_BELL] ?: 0
-        val boss = GuardianBoss.forBiome(biome)
+        val rawHits = nodesHit.coerceIn(0, 32)
         val clampedBossPct = if (bossCalmed) 100 else bossDamagePct.coerceIn(0, 100)
+        // Stop zero-effort AFK printing: 0 finds & 0 boss damage yields zero loot!
+        if (rawHits == 0 && clampedBossPct == 0) {
+            val boss = GuardianBoss.forBiome(biome)
+            db.execSQL(
+                "UPDATE wallet_state SET forage_stamina = ? WHERE id = 1",
+                arrayOf((wallet.forageStamina - 1).coerceAtLeast(0))
+            )
+            return@inTx ForageExpeditionResult(
+                biome = biome, nodesHit = 0, hazardsHit = hazardsHit, maxCombo = 0,
+                coinsEarned = 0L, shardsEarned = 0L, dustEarned = 0L, baitEarned = 0L,
+                catalystsEarned = 0L, xpEarned = 0L, bossName = boss.bossName,
+                bossCalmed = false, bossDamagePct = 0, retreated = true
+            )
+        }
 
+        val hits = rawHits
+        val combo = maxCombo.coerceIn(0, 25)
+        val loadout = GearMath.summarizeLoadout(queryGearInventory(db))
+        val g = loadout.totalStats
+        val activeFood = if (wallet.foodRemainingMin > 0) wallet.activeFood?.let { runCatching { FoodTier.valueOf(it) }.getOrNull() } else null
+        val boss = GuardianBoss.forBiome(biome)
         val cats = queryCats(db)
-        val topRarityOrd = cats.filter { !it.isListed && !it.isSandbox && it.inHabitat }
-            .maxOfOrNull { it.traits.rarity.ordinal } ?: 0
-        val companionBonusBps = topRarityOrd * 1200
-        val comboBonusBps = combo * 750
-        val netBonusBps = netRank * 1500
-        val bossPartialBps = (clampedBossPct * 25)
-        val totalMultBps = 10_000L + companionBonusBps + comboBonusBps + netBonusBps + bossPartialBps
+        val leadCat = cats.filter { !it.isListed && !it.isSandbox && it.inHabitat }
+            .maxByOrNull { it.traits.rarity.ordinal * 1_000L + it.traits.baseYieldPerMin }
+        val rarityBonusBps = (leadCat?.traits?.rarity?.forageBonusPct ?: 0) * 100L
+        val comboBonusBps = combo * 650L
+        val gearLootBps = g.lootBonusBps.toLong()
+        val skillLootBps = when {
+            foragingLv >= 50 -> 3_500L
+            foragingLv >= 20 -> 1_500L
+            else -> 0L
+        }
+        val ascLootBps = wallet.ascensionStars.toLong() * 2_000L
+        val bossPartialBps = clampedBossPct * 20L
+        val totalMultBps = 10_000L + rarityBonusBps + comboBonusBps + gearLootBps + skillLootBps + ascLootBps + bossPartialBps
 
-        var coinsEarned = ((hits.toLong() * biome.baseCoinsPerNode * totalMultBps) / 10_000L).coerceAtLeast(biome.baseCoinsPerNode)
-        val bellXpMult = 100L + bellRank.toLong() * 5L
-        var xpEarned = ((hits.toLong() * biome.xpPerNode + combo * 4L) * bellXpMult) / 100L
+        var coinsEarned = ((hits.toLong() * biome.baseCoinsPerNode * totalMultBps) / 10_000L)
+        val xpBonusPct = 100L + (g.xpBonusBps / 100L) + (activeFood?.xpBonusPct ?: 0).toLong() +
+            (if (foragingLv >= 40) 25L else 0L)
+        var xpEarned = ((hits.toLong() * biome.xpPerNode + combo * 4L) * xpBonusPct) / 100L
 
         val nowWall = System.currentTimeMillis()
         val nextEntropy = SplitMix64.mix64(wallet.entropyCursor xor nowWall xor (hits.toLong() * 31L))
         val rng = SplitMix64(nextEntropy)
+        val luckBonus = (activeFood?.rarityLuckBps ?: 0) + (g.uniqueLuckBps / 2)
 
         var shardsEarned = 0L
         var baitEarned = 0L
         var catalystsEarned = 0L
+        var dustEarned = (hits.toLong() * (1L + biome.ordinal.toLong()))
         var rolledStray = false
         val catalystChanceBps = when (biome) {
             ForageBiome.SUNLIT_MEADOW -> 0
-            ForageBiome.MOSSY_HOLLOW -> 350
-            ForageBiome.MOONLIT_WHARF -> 750
-            ForageBiome.ASTRAL_CANOPY -> 1250
+            ForageBiome.MOSSY_HOLLOW -> 300
+            ForageBiome.MOONLIT_WHARF -> 650
+            ForageBiome.ASTRAL_CANOPY -> 1_100
         }
         for (i in 0 until hits) {
-            if (rng.nextChanceBps(biome.shardChanceBps)) shardsEarned++
-            if (rng.nextChanceBps(biome.baitChanceBps)) baitEarned++
+            if (rng.nextChanceBps(biome.shardChanceBps + luckBonus / 3)) shardsEarned++
+            if (rng.nextChanceBps(biome.baitChanceBps + luckBonus / 4)) baitEarned++
             if (catalystChanceBps > 0 && rng.nextChanceBps(catalystChanceBps)) catalystsEarned++
-            if (!rolledStray && rng.nextChanceBps(biome.catChanceBps + if (bossCalmed) 450 else 0)) rolledStray = true
+            if (!rolledStray && rng.nextChanceBps(biome.catChanceBps + (if (bossCalmed) 400 else 0))) rolledStray = true
         }
         if (bossCalmed) {
             coinsEarned += boss.bonusCoins
             shardsEarned += boss.bonusShards
             baitEarned += boss.bonusBait
             catalystsEarned += boss.bonusCatalysts
+            dustEarned += 6L + biome.ordinal.toLong() * 6L
             xpEarned += boss.bonusXp
         }
         if (wallet.tutorialStage == 2 && baitEarned == 0L) {
@@ -2222,10 +2502,11 @@ class SeedPawDatabase(context: Context) :
         val newShards = wallet.shards + shardsEarned
         val nextStage = if (wallet.tutorialStage == 2) 3 else wallet.tutorialStage
         db.execSQL(
-            "UPDATE wallet_state SET coins = ?, shards = ?, forage_stamina = ?, entropy_cursor = ?, tutorial_stage = ?, selected_biome = ?, bosses_calmed = bosses_calmed + ? WHERE id = 1",
+            "UPDATE wallet_state SET coins = ?, shards = ?, essence_dust = essence_dust + ?, forage_stamina = ?, entropy_cursor = ?, tutorial_stage = ?, selected_biome = ?, bosses_calmed = bosses_calmed + ? WHERE id = 1",
             arrayOf<Any?>(
                 wallet.coins + coinsEarned,
                 newShards,
+                dustEarned,
                 (wallet.forageStamina - biome.staminaCost).coerceAtLeast(0),
                 nextEntropy,
                 nextStage,
@@ -2233,33 +2514,308 @@ class SeedPawDatabase(context: Context) :
                 if (bossCalmed) 1 else 0
             )
         )
-        if (shardsEarned > 0L) {
-            putCommodityQty(db, CommodityType.CATNIP_SHARD, newShards)
-        }
-        if (baitEarned > 0L) {
-            putCommodityQty(db, CommodityType.BAIT_TICKET, getCommodityQty(db, CommodityType.BAIT_TICKET) + baitEarned)
-        }
-        if (catalystsEarned > 0L) {
-            putCommodityQty(db, CommodityType.FUSION_CATALYST, getCommodityQty(db, CommodityType.FUSION_CATALYST) + catalystsEarned)
-        }
+        if (shardsEarned > 0L) putCommodityQty(db, CommodityType.CATNIP_SHARD, newShards)
+        if (baitEarned > 0L) putCommodityQty(db, CommodityType.BAIT_TICKET, getCommodityQty(db, CommodityType.BAIT_TICKET) + baitEarned)
+        if (catalystsEarned > 0L) putCommodityQty(db, CommodityType.FUSION_CATALYST, getCommodityQty(db, CommodityType.FUSION_CATALYST) + catalystsEarned)
+        advanceContracts(db, ContractKind.FORAGE_RUN, 1)
+        if (bossCalmed) advanceContracts(db, ContractKind.BOSS_KILL, 1)
         val leveledUpTo = awardSkillXp(db, SkillType.FORAGING, xpEarned)
         appendLedger(db, nowWall, LedgerTxType.FORAGE_LOOT, coinsEarned, shardsEarned, biome.name)
 
         ForageExpeditionResult(
-            biome = biome,
-            nodesHit = hits,
-            maxCombo = combo,
-            coinsEarned = coinsEarned,
-            shardsEarned = shardsEarned,
-            baitEarned = baitEarned,
-            catalystsEarned = catalystsEarned,
-            xpEarned = xpEarned,
-            bossName = boss.bossName,
-            bossCalmed = bossCalmed,
-            bossDamagePct = clampedBossPct,
-            foundCat = strayCat,
-            leveledUpTo = leveledUpTo
+            biome = biome, nodesHit = hits, hazardsHit = hazardsHit, maxCombo = combo,
+            coinsEarned = coinsEarned, shardsEarned = shardsEarned, dustEarned = dustEarned,
+            baitEarned = baitEarned, catalystsEarned = catalystsEarned, xpEarned = xpEarned,
+            bossName = boss.bossName, bossCalmed = bossCalmed, bossDamagePct = clampedBossPct,
+            foundCat = strayCat, leveledUpTo = leveledUpTo, retreated = false
         )
+    }
+
+    // ==================== v2.0 ARMORY GEAR, BOSS ARENA, CONTRACTS & ASCENSION ====================
+
+    fun craftGear(template: GearTemplate): Result<OwnedGearItem> = inTx { db ->
+        val wallet = readWallet(db)
+        val foragingLv = getSkillLevel(db, SkillType.FORAGING)
+        if (foragingLv < template.tier.reqSkillLevel) {
+            throw IllegalStateException("Requires Foraging Lv ${template.tier.reqSkillLevel}")
+        }
+        if (wallet.coins < template.craftCoins) {
+            throw IllegalStateException("Need ${GameMath.formatCoins(template.craftCoins)} Coins")
+        }
+        if (wallet.shards < template.craftShards) {
+            throw IllegalStateException("Need ${template.craftShards} Shards")
+        }
+        if (wallet.essenceDust < template.craftDust) {
+            throw IllegalStateException("Need ${template.craftDust} Essence Dust")
+        }
+        if (wallet.bossTrophies < template.craftTrophies) {
+            throw IllegalStateException("Need ${template.craftTrophies} Boss Trophies")
+        }
+        val nowWall = System.currentTimeMillis()
+        val newShards = wallet.shards - template.craftShards
+        db.execSQL(
+            "UPDATE wallet_state SET coins = ?, shards = ?, essence_dust = ?, boss_trophies = ? WHERE id = 1",
+            arrayOf<Any?>(wallet.coins - template.craftCoins, newShards, wallet.essenceDust - template.craftDust, wallet.bossTrophies - template.craftTrophies)
+        )
+        putCommodityQty(db, CommodityType.CATNIP_SHARD, newShards)
+        val existingInSlot = queryGearInventory(db).any { it.isEquipped && it.template.slot == template.slot }
+        val newId = insertGearRow(db, template, 0, equip = !existingInSlot)
+        if (template.isUnique) {
+            template.uniqueSource?.let { boss ->
+                db.execSQL("INSERT OR IGNORE INTO boss_logs (boss) VALUES (?)", arrayOf<Any?>(boss.name))
+                db.execSQL("UPDATE boss_logs SET unique_unlocked = 1 WHERE boss = ?", arrayOf<Any?>(boss.name))
+            }
+        }
+        awardSkillXp(db, SkillType.FORAGING, 35L * template.tier.tierNum.toLong())
+        advanceContracts(db, ContractKind.CRAFT_OR_TEMPER, 1)
+        appendLedger(db, nowWall, LedgerTxType.GEAR_UPGRADE, -template.craftCoins, -template.craftShards, "craft:${template.name}")
+        OwnedGearItem(newId, template, 0, !existingInSlot)
+    }
+
+    fun equipGear(gearId: Long): Result<Unit> = inTx { db ->
+        val inv = queryGearInventory(db)
+        val target = inv.firstOrNull { it.id == gearId } ?: throw IllegalStateException("Gear item not found")
+        for (item in inv) {
+            if (item.template.slot == target.template.slot && item.isEquipped && item.id != target.id) {
+                db.execSQL("UPDATE gear_inventory SET is_equipped = 0 WHERE id = ?", arrayOf<Any?>(item.id))
+            }
+        }
+        db.execSQL("UPDATE gear_inventory SET is_equipped = 1 WHERE id = ?", arrayOf<Any?>(target.id))
+    }
+
+    fun autoEquipBest(): Result<Int> = inTx { db ->
+        val inv = queryGearInventory(db)
+        var changed = 0
+        for (slot in GearSlot.entries) {
+            val best = inv.filter { it.template.slot == slot }.maxByOrNull { it.powerScore() } ?: continue
+            for (item in inv.filter { it.template.slot == slot }) {
+                val shouldEquip = item.id == best.id
+                if (item.isEquipped != shouldEquip) {
+                    db.execSQL("UPDATE gear_inventory SET is_equipped = ? WHERE id = ?", arrayOf<Any?>(if (shouldEquip) 1 else 0, item.id))
+                    changed++
+                }
+            }
+        }
+        changed
+    }
+
+    fun temperGear(gearId: Long): Result<OwnedGearItem> = inTx { db ->
+        val item = queryGearInventory(db).firstOrNull { it.id == gearId } ?: throw IllegalStateException("Gear item not found")
+        if (item.temperLevel >= GearTemplate.MAX_TEMPER) throw IllegalStateException("Already tempered to +${GearTemplate.MAX_TEMPER}!")
+        val wallet = readWallet(db)
+        val cCost = item.temperCostCoins()
+        val dCost = item.temperCostDust()
+        val sCost = item.temperCostShards()
+        val tCost = item.temperCostTrophies()
+        if (wallet.coins < cCost) throw IllegalStateException("Need ${GameMath.formatCoins(cCost)}c")
+        if (wallet.essenceDust < dCost) throw IllegalStateException("Need $dCost Dust")
+        if (wallet.shards < sCost) throw IllegalStateException("Need $sCost Shards")
+        if (wallet.bossTrophies < tCost) throw IllegalStateException("Need $tCost Boss Trophies")
+
+        val nowWall = System.currentTimeMillis()
+        val nextTemper = item.temperLevel + 1
+        val newShards = wallet.shards - sCost
+        db.execSQL(
+            "UPDATE wallet_state SET coins = ?, shards = ?, essence_dust = ?, boss_trophies = ? WHERE id = 1",
+            arrayOf<Any?>(wallet.coins - cCost, newShards, wallet.essenceDust - dCost, wallet.bossTrophies - tCost)
+        )
+        putCommodityQty(db, CommodityType.CATNIP_SHARD, newShards)
+        db.execSQL("UPDATE gear_inventory SET temper_level = ? WHERE id = ?", arrayOf<Any?>(nextTemper, item.id))
+        awardSkillXp(db, SkillType.FORAGING, 25L * nextTemper.toLong() * item.template.tier.tierNum.toLong())
+        advanceContracts(db, ContractKind.CRAFT_OR_TEMPER, 1)
+        appendLedger(db, nowWall, LedgerTxType.GEAR_UPGRADE, -cCost, -sCost, "temper:${item.template.name}+$nextTemper")
+        item.copy(temperLevel = nextTemper)
+    }
+
+    fun salvageGear(gearId: Long): Result<Long> = inTx { db ->
+        val item = queryGearInventory(db).firstOrNull { it.id == gearId } ?: throw IllegalStateException("Gear item not found")
+        if (item.isEquipped) throw IllegalStateException("Unequip before salvaging")
+        val alchemyLv = getSkillLevel(db, SkillType.ALCHEMY)
+        val baseDust = item.salvageDustValue()
+        val gainedDust = if (alchemyLv >= 20) (baseDust * 125L) / 100L else baseDust
+        val coinRefund = item.template.craftCoins / 4L
+        val nowWall = System.currentTimeMillis()
+        db.delete("gear_inventory", "id = ?", arrayOf(gearId.toString()))
+        db.execSQL(
+            "UPDATE wallet_state SET coins = coins + ?, essence_dust = essence_dust + ? WHERE id = 1",
+            arrayOf<Any?>(coinRefund, gainedDust)
+        )
+        appendLedger(db, nowWall, LedgerTxType.GEAR_SALVAGE, coinRefund, 0L, "salvage:${item.template.name}")
+        gainedDust
+    }
+
+    fun setSelectedBossDiff(diff: BossDifficulty): Result<Unit> = inTx { db ->
+        db.execSQL("UPDATE wallet_state SET selected_boss_diff = ? WHERE id = 1", arrayOf<Any?>(diff.name))
+    }
+
+    fun completeBossFight(
+        boss: GuardianBoss,
+        difficulty: BossDifficulty,
+        victory: Boolean,
+        durationMs: Long,
+        parries: Int,
+        crits: Int,
+        maxCombo: Int
+    ): Result<BossArenaResult> = inTx { db ->
+        val wallet = readWallet(db)
+        if (wallet.forageStamina < difficulty.staminaCost) {
+            throw IllegalStateException("Need ${difficulty.staminaCost} ⚡ Stamina")
+        }
+        val logs = queryBossLogs(db)
+        val log = logs[boss] ?: BossLogRecord(boss)
+        if (!log.isDifficultyUnlocked(difficulty)) {
+            throw IllegalStateException("Unlock ${difficulty.displayName} by clearing previous tier ${difficulty.reqPrevClears}×")
+        }
+
+        val nowWall = System.currentTimeMillis()
+        db.execSQL("INSERT OR IGNORE INTO boss_logs (boss) VALUES (?)", arrayOf<Any?>(boss.name))
+
+        if (!victory) {
+            // Cozy defeat safety: zero gear loss, only 1 stamina consumed, helpful hint!
+            db.execSQL(
+                "UPDATE wallet_state SET forage_stamina = ? WHERE id = 1",
+                arrayOf((wallet.forageStamina - 1).coerceAtLeast(0))
+            )
+            val weak = BossCombatMath.weaknessElement(boss)
+            return@inTx BossArenaResult(
+                boss = boss, difficulty = difficulty, victory = false,
+                durationMs = durationMs, parries = parries, crits = crits, maxCombo = maxCombo,
+                coinsEarned = 0L, shardsEarned = 0L, dustEarned = 0L, trophiesEarned = 0L,
+                catalystsEarned = 0L, xpEarned = 12L,
+                tipText = "Try a ${weak.displayName} cat (+28% DMG), tap PARRY on red rings, or upgrade Armor!"
+            )
+        }
+
+        val loadout = GearMath.summarizeLoadout(queryGearInventory(db))
+        val g = loadout.totalStats
+        val cats = queryCats(db)
+        val lead = cats.filter { !it.isListed && !it.isSandbox && it.inHabitat }
+            .maxByOrNull { it.traits.rarity.ordinal * 1_000L + it.traits.baseYieldPerMin }
+        val foragingLv = getSkillLevel(db, SkillType.FORAGING)
+        val activeFood = if (wallet.foodRemainingMin > 0) wallet.activeFood?.let { runCatching { FoodTier.valueOf(it) }.getOrNull() } else null
+
+        val nextEntropy = SplitMix64.mix64(wallet.entropyCursor xor nowWall xor durationMs)
+        val rng = SplitMix64(nextEntropy)
+
+        val rewardMult = difficulty.rewardMultPct.toLong()
+        val ascMult = 100L + wallet.ascensionStars.toLong() * 20L
+        val lootBonus = 100L + (g.lootBonusBps / 100L) + (if (foragingLv >= 50) 35L else 0L)
+        val coinsEarned = ((boss.bonusCoins * rewardMult / 100L) * ascMult / 100L) * lootBonus / 100L + parries * 15L
+        val shardsEarned = maxOf(1L, (boss.bonusShards * rewardMult) / 100L)
+        val dustEarned = (10L + boss.ordinal.toLong() * 12L) * (difficulty.ordinal.toLong() + 1L)
+        val trophiesEarned = difficulty.trophyReward
+        val catalystsEarned = boss.bonusCatalysts + if (difficulty.ordinal >= BossDifficulty.ASCENDED.ordinal) 1L else 0L
+        val xpBonus = 100L + (g.xpBonusBps / 100L) + (activeFood?.xpBonusPct ?: 0).toLong()
+        val xpEarned = ((boss.bonusXp * rewardMult) / 100L) * xpBonus / 100L
+
+        val uniqueLuck = g.uniqueLuckBps + (lead?.traits?.rarity?.uniqueDropBonusBps ?: 0) +
+            (if (foragingLv >= 30) 1_000 else 0) + wallet.ascensionStars * 500
+        val dropChance = BossCombatMath.uniqueDropChanceBps(difficulty, uniqueLuck, log.dryStreak)
+        var droppedUnique: GearTemplate? = null
+        var nextDry = log.dryStreak + 1
+        if (rng.nextChanceBps(dropChance)) {
+            val uniq = GearTemplate.uniqueForBoss(boss)
+            val alreadyEquipped = queryGearInventory(db).any { it.isEquipped && it.template.slot == uniq.slot }
+            insertGearRow(db, uniq, 0, equip = !alreadyEquipped)
+            droppedUnique = uniq
+            nextDry = 0
+        }
+
+        val colName = when (difficulty) {
+            BossDifficulty.NORMAL -> "kills_normal"
+            BossDifficulty.FIERCE -> "kills_fierce"
+            BossDifficulty.ASCENDED -> "kills_ascended"
+            BossDifficulty.MYTHIC -> "kills_mythic"
+        }
+        val isNewPb = log.bestTimeMs == 0L || durationMs < log.bestTimeMs
+        val newBest = if (isNewPb) durationMs else log.bestTimeMs
+        val unlockedFlag = if (log.uniqueUnlocked || droppedUnique != null) 1 else 0
+        db.execSQL(
+            "UPDATE boss_logs SET $colName = $colName + 1, best_time_ms = ?, dry_streak = ?, unique_unlocked = ? WHERE boss = ?",
+            arrayOf<Any?>(newBest, nextDry, unlockedFlag, boss.name)
+        )
+
+        val newShards = wallet.shards + shardsEarned
+        db.execSQL(
+            "UPDATE wallet_state SET coins = ?, shards = ?, essence_dust = essence_dust + ?, boss_trophies = boss_trophies + ?, forage_stamina = ?, entropy_cursor = ?, bosses_calmed = bosses_calmed + 1 WHERE id = 1",
+            arrayOf<Any?>(
+                wallet.coins + coinsEarned, newShards, dustEarned, trophiesEarned,
+                (wallet.forageStamina - difficulty.staminaCost).coerceAtLeast(0), nextEntropy
+            )
+        )
+        putCommodityQty(db, CommodityType.CATNIP_SHARD, newShards)
+        if (catalystsEarned > 0L) {
+            putCommodityQty(db, CommodityType.FUSION_CATALYST, getCommodityQty(db, CommodityType.FUSION_CATALYST) + catalystsEarned)
+        }
+        advanceContracts(db, ContractKind.BOSS_KILL, 1)
+        val leveledUpTo = awardSkillXp(db, SkillType.FORAGING, xpEarned)
+        appendLedger(db, nowWall, LedgerTxType.BOSS_LOOT, coinsEarned, shardsEarned, "${boss.name}:${difficulty.name}")
+
+        BossArenaResult(
+            boss = boss, difficulty = difficulty, victory = true,
+            durationMs = durationMs, parries = parries, crits = crits, maxCombo = maxCombo,
+            coinsEarned = coinsEarned, shardsEarned = shardsEarned, dustEarned = dustEarned,
+            trophiesEarned = trophiesEarned, catalystsEarned = catalystsEarned,
+            xpEarned = xpEarned, droppedUnique = droppedUnique,
+            isNewPersonalBest = isNewPb, leveledUpTo = leveledUpTo
+        )
+    }
+
+    fun claimContract(slot: Int): Result<GuildContract> = inTx { db ->
+        val cur = queryContracts(db).firstOrNull { it.slot == slot } ?: throw IllegalStateException("Contract missing")
+        if (!cur.isReady) throw IllegalStateException("Progress ${cur.progress}/${cur.target}")
+        val wallet = readWallet(db)
+        val merchantLv = getSkillLevel(db, SkillType.MERCHANTING)
+        val coinMult = when {
+            merchantLv >= 50 -> 130L
+            merchantLv >= 20 -> 110L
+            else -> 100L
+        }
+        val coins = (cur.rewardCoins * coinMult) / 100L
+        val nowWall = System.currentTimeMillis()
+        val newShards = wallet.shards + cur.rewardShards
+        db.execSQL(
+            "UPDATE wallet_state SET coins = ?, shards = ?, essence_dust = essence_dust + ?, boss_trophies = boss_trophies + ? WHERE id = 1",
+            arrayOf<Any?>(wallet.coins + coins, newShards, cur.rewardDust, cur.rewardTrophies)
+        )
+        putCommodityQty(db, CommodityType.CATNIP_SHARD, newShards)
+        awardSkillXp(db, cur.skill, cur.rewardXp)
+        appendLedger(db, nowWall, LedgerTxType.CONTRACT_REWARD, coins, cur.rewardShards, "contract-s$slot-t${cur.tier}")
+
+        val nextEntropy = SplitMix64.mix64(wallet.entropyCursor xor nowWall xor (slot.toLong() * 313L))
+        db.execSQL("UPDATE wallet_state SET entropy_cursor = ? WHERE id = 1", arrayOf<Any?>(nextEntropy))
+        val nextContract = ContractGenerator.generate(slot, cur.tier + 1, nextEntropy)
+        upsertContractRow(db, nextContract)
+        nextContract
+    }
+
+    fun rerollContract(slot: Int): Result<GuildContract> = inTx { db ->
+        val cur = queryContracts(db).firstOrNull { it.slot == slot } ?: throw IllegalStateException("Contract missing")
+        val wallet = readWallet(db)
+        val nextEntropy = SplitMix64.mix64(wallet.entropyCursor xor System.nanoTime() xor slot.toLong())
+        db.execSQL("UPDATE wallet_state SET entropy_cursor = ? WHERE id = 1", arrayOf<Any?>(nextEntropy))
+        val replacement = ContractGenerator.generate(slot, cur.tier, nextEntropy)
+        upsertContractRow(db, replacement)
+        replacement
+    }
+
+    fun ascendSanctuary(): Result<Int> = inTx { db ->
+        val snap = loadSnapshot(includeAudit = false)
+        if (!snap.canAscend) {
+            throw IllegalStateException("Complete Chapter VI or defeat an Ascended Boss first!")
+        }
+        val wallet = readWallet(db)
+        val nowWall = System.currentTimeMillis()
+        val newStars = wallet.ascensionStars + 1
+        // Soft prestige: keeps Catdex, Relics, Skills, Gear Uniques & Ascension Stars; resets Coins/excess non-unique cash sinks!
+        val keptCoins = 1_200L * newStars.toLong()
+        val coinDelta = keptCoins - wallet.coins
+        db.execSQL(
+            "UPDATE wallet_state SET coins = ?, ascension_stars = ?, forage_stamina = ? WHERE id = 1",
+            arrayOf<Any?>(keptCoins, newStars, SkillMath.maxForageStamina(snap.claimedChapters))
+        )
+        appendLedger(db, nowWall, LedgerTxType.ASCENSION_RESET, coinDelta, 0L, "ascension-star-$newStars")
+        newStars
     }
 
     fun queryRecentLedger(limit: Int = 25): List<LedgerEntry> {
@@ -2348,16 +2904,21 @@ class SeedPawDatabase(context: Context) :
         val selectedBiome: ForageBiome,
         val soundMuted: Boolean,
         val totalScouts: Int,
-        val bossesCalmed: Int
+        val bossesCalmed: Int,
+        val essenceDust: Long,
+        val bossTrophies: Long,
+        val ascensionStars: Int,
+        val selectedBossDiff: BossDifficulty
     )
 
     private fun readWallet(db: SQLiteDatabase): WalletRow {
         db.rawQuery(
-            "SELECT coins, shards, epic_pity, mythic_pity, market_tick, entropy_cursor, active_food, food_remaining_min, extra_habitat_slots, purr_energy, party_remaining_min, total_fusions, total_trades, forage_stamina, tutorial_stage, selected_biome, sound_muted, total_scouts, bosses_calmed FROM wallet_state WHERE id = 1",
+            "SELECT coins, shards, epic_pity, mythic_pity, market_tick, entropy_cursor, active_food, food_remaining_min, extra_habitat_slots, purr_energy, party_remaining_min, total_fusions, total_trades, forage_stamina, tutorial_stage, selected_biome, sound_muted, total_scouts, bosses_calmed, essence_dust, boss_trophies, ascension_stars, selected_boss_diff FROM wallet_state WHERE id = 1",
             null
         ).use { c ->
             if (!c.moveToFirst()) throw IllegalStateException("Wallet state missing")
             val biomeStr = c.getString(15)
+            val diffStr = c.getString(22)
             return WalletRow(
                 coins = c.getLong(0),
                 shards = c.getLong(1),
@@ -2377,7 +2938,129 @@ class SeedPawDatabase(context: Context) :
                 selectedBiome = biomeStr?.let { runCatching { ForageBiome.valueOf(it) }.getOrNull() } ?: ForageBiome.SUNLIT_MEADOW,
                 soundMuted = c.getInt(16) == 1,
                 totalScouts = c.getInt(17),
-                bossesCalmed = c.getInt(18)
+                bossesCalmed = c.getInt(18),
+                essenceDust = c.getLong(19),
+                bossTrophies = c.getLong(20),
+                ascensionStars = c.getInt(21),
+                selectedBossDiff = diffStr?.let { runCatching { BossDifficulty.valueOf(it) }.getOrNull() } ?: BossDifficulty.NORMAL
+            )
+        }
+    }
+
+    private fun ensureStarterGearAndContracts(db: SQLiteDatabase, entropy: Long) {
+        val gearCount = db.rawQuery("SELECT COUNT(*) FROM gear_inventory", null).use { c ->
+            if (c.moveToFirst()) c.getInt(0) else 0
+        }
+        if (gearCount == 0) {
+            insertGearRow(db, GearTemplate.TWIG_PAWSTAFF, 0, equip = true)
+            insertGearRow(db, GearTemplate.LINEN_CAPE, 0, equip = true)
+        }
+        val contractCount = db.rawQuery("SELECT COUNT(*) FROM guild_contracts", null).use { c ->
+            if (c.moveToFirst()) c.getInt(0) else 0
+        }
+        if (contractCount == 0) {
+            for (slot in 0..2) {
+                upsertContractRow(db, ContractGenerator.generate(slot, 1, entropy))
+            }
+        }
+    }
+
+    private fun insertGearRow(db: SQLiteDatabase, template: GearTemplate, temper: Int, equip: Boolean): Long =
+        db.insertOrThrow("gear_inventory", null, ContentValues().apply {
+            put("template", template.name)
+            put("temper_level", temper.coerceIn(0, GearTemplate.MAX_TEMPER))
+            put("is_equipped", if (equip) 1 else 0)
+        })
+
+    private fun queryGearInventory(db: SQLiteDatabase): List<OwnedGearItem> {
+        val list = mutableListOf<OwnedGearItem>()
+        runCatching {
+            db.rawQuery("SELECT id, template, temper_level, is_equipped FROM gear_inventory ORDER BY id DESC", null).use { c ->
+                while (c.moveToNext()) {
+                    val tmpl = runCatching { GearTemplate.valueOf(c.getString(1)) }.getOrNull() ?: continue
+                    list.add(OwnedGearItem(c.getLong(0), tmpl, c.getInt(2), c.getInt(3) == 1))
+                }
+            }
+        }
+        return list
+    }
+
+    private fun queryBossLogs(db: SQLiteDatabase): Map<GuardianBoss, BossLogRecord> {
+        val map = GuardianBoss.entries.associateWith { BossLogRecord(it) }.toMutableMap()
+        runCatching {
+            db.rawQuery("SELECT boss, kills_normal, kills_fierce, kills_ascended, kills_mythic, best_time_ms, dry_streak, unique_unlocked FROM boss_logs", null).use { c ->
+                while (c.moveToNext()) {
+                    val b = runCatching { GuardianBoss.valueOf(c.getString(0)) }.getOrNull() ?: continue
+                    map[b] = BossLogRecord(
+                        boss = b,
+                        killsByTier = mapOf(
+                            BossDifficulty.NORMAL to c.getInt(1),
+                            BossDifficulty.FIERCE to c.getInt(2),
+                            BossDifficulty.ASCENDED to c.getInt(3),
+                            BossDifficulty.MYTHIC to c.getInt(4)
+                        ),
+                        bestTimeMs = c.getLong(5),
+                        dryStreak = c.getInt(6),
+                        uniqueUnlocked = c.getInt(7) == 1
+                    )
+                }
+            }
+        }
+        return map
+    }
+
+    private fun queryContracts(db: SQLiteDatabase): List<GuildContract> {
+        val list = mutableListOf<GuildContract>()
+        runCatching {
+            db.rawQuery("SELECT slot, kind, title, target, progress, reward_coins, reward_shards, reward_dust, reward_trophies, reward_xp, skill, tier, claimed FROM guild_contracts ORDER BY slot ASC", null).use { c ->
+                while (c.moveToNext()) {
+                    val kind = runCatching { ContractKind.valueOf(c.getString(1)) }.getOrNull() ?: continue
+                    val skill = runCatching { SkillType.valueOf(c.getString(10)) }.getOrDefault(SkillType.FORAGING)
+                    list.add(
+                        GuildContract(
+                            slot = c.getInt(0), kind = kind, title = c.getString(2),
+                            target = c.getInt(3), progress = c.getInt(4),
+                            rewardCoins = c.getLong(5), rewardShards = c.getLong(6),
+                            rewardDust = c.getLong(7), rewardTrophies = c.getLong(8),
+                            rewardXp = c.getLong(9), skill = skill,
+                            tier = c.getInt(11), claimed = c.getInt(12) == 1
+                        )
+                    )
+                }
+            }
+        }
+        return list
+    }
+
+    private fun upsertContractRow(db: SQLiteDatabase, c: GuildContract) {
+        db.insertWithOnConflict(
+            "guild_contracts",
+            null,
+            ContentValues().apply {
+                put("slot", c.slot)
+                put("kind", c.kind.name)
+                put("title", c.title)
+                put("target", c.target)
+                put("progress", c.progress)
+                put("reward_coins", c.rewardCoins)
+                put("reward_shards", c.rewardShards)
+                put("reward_dust", c.rewardDust)
+                put("reward_trophies", c.rewardTrophies)
+                put("reward_xp", c.rewardXp)
+                put("skill", c.skill.name)
+                put("tier", c.tier)
+                put("claimed", if (c.claimed) 1 else 0)
+            },
+            SQLiteDatabase.CONFLICT_REPLACE
+        )
+    }
+
+    private fun advanceContracts(db: SQLiteDatabase, kind: ContractKind, delta: Int) {
+        if (delta <= 0) return
+        runCatching {
+            db.execSQL(
+                "UPDATE guild_contracts SET progress = MIN(target, progress + ?) WHERE kind = ? AND claimed = 0 AND progress < target",
+                arrayOf<Any?>(delta, kind.name)
             )
         }
     }
@@ -2724,6 +3407,6 @@ class SeedPawDatabase(context: Context) :
 
     companion object {
         private const val DB_NAME = "seedpaw_v1.db"
-        private const val DB_VERSION = 5
+        private const val DB_VERSION = 6
     }
 }

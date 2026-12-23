@@ -4,6 +4,8 @@ import android.content.Context
 import android.os.Handler
 import android.os.Looper
 import com.smolkat.seedpaw.core.BatchScoutOutcome
+import com.smolkat.seedpaw.core.BossArenaResult
+import com.smolkat.seedpaw.core.BossDifficulty
 import com.smolkat.seedpaw.core.CatEntity
 import com.smolkat.seedpaw.core.CoatPattern
 import com.smolkat.seedpaw.core.CommodityType
@@ -13,12 +15,16 @@ import com.smolkat.seedpaw.core.ForageExpeditionResult
 import com.smolkat.seedpaw.core.ForageGear
 import com.smolkat.seedpaw.core.GamePhasePreset
 import com.smolkat.seedpaw.core.GameSnapshot
+import com.smolkat.seedpaw.core.GearTemplate
+import com.smolkat.seedpaw.core.GuardianBoss
+import com.smolkat.seedpaw.core.GuildContract
 import com.smolkat.seedpaw.core.LedgerEntry
 import com.smolkat.seedpaw.core.MarketFillResult
 import com.smolkat.seedpaw.core.Milestone
 import com.smolkat.seedpaw.core.MintedCatOutcome
 import com.smolkat.seedpaw.core.OfflineReport
 import com.smolkat.seedpaw.core.OrderSide
+import com.smolkat.seedpaw.core.OwnedGearItem
 import com.smolkat.seedpaw.core.Rarity
 import com.smolkat.seedpaw.core.SanctuaryChapter
 import com.smolkat.seedpaw.core.ScoutTier
@@ -453,24 +459,128 @@ class GameController(context: Context) {
         maxCombo: Int,
         bossDamagePct: Int = 0,
         bossCalmed: Boolean = false,
+        hazardsHit: Int = 0,
         onResult: ((ForageExpeditionResult) -> Unit)? = null
     ) {
         dbExecutor.execute {
-            db.completeForageRun(biome, nodesHit, maxCombo, bossDamagePct, bossCalmed).onSuccess { res ->
-                val lvMsg = res.leveledUpTo?.let { " • FORAGING LV $it!" } ?: ""
-                val bossMsg = if (res.bossCalmed) " • ${res.bossName} Soothed!" else ""
-                notifyToast(
-                    "Foraged +${res.coinsEarned}c +${res.xpEarned} XP$bossMsg$lvMsg",
-                    res.leveledUpTo != null || res.foundCat != null || res.bossCalmed
-                )
-                if (res.foundCat != null) {
-                    lastScouted = res.foundCat
+            db.completeForageRun(biome, nodesHit, maxCombo, bossDamagePct, bossCalmed, hazardsHit).onSuccess { res ->
+                val msg = if (res.retreated) {
+                    "Retreated empty-handed — pounce finds & dodge thorns!"
+                } else {
+                    val lvMsg = res.leveledUpTo?.let { " • FORAGING LV $it!" } ?: ""
+                    val bossMsg = if (res.bossCalmed) " • ${res.bossName} Defeated!" else ""
+                    "Foraged +${res.coinsEarned}c +${res.dustEarned} Dust +${res.xpEarned} XP$bossMsg$lvMsg"
                 }
+                notifyToast(msg, !res.retreated && (res.leveledUpTo != null || res.foundCat != null || res.bossCalmed))
+                if (res.foundCat != null) lastScouted = res.foundCat
                 refreshSync()
                 onResult?.let { cb -> mainHandler.post { cb(res) } }
             }.onFailure { err ->
                 notifyToast(err.message ?: "Expedition failed", false)
             }
+        }
+    }
+
+    fun craftGear(template: GearTemplate, onDone: ((OwnedGearItem) -> Unit)? = null) {
+        dbExecutor.execute {
+            db.craftGear(template).onSuccess { item ->
+                notifyToast("Forged ${item.template.displayName} (${item.template.tier.badgeLabel})!", true)
+                refreshSync()
+                onDone?.let { cb -> mainHandler.post { cb(item) } }
+            }.onFailure { err -> notifyToast(err.message ?: "Craft failed", false) }
+        }
+    }
+
+    fun equipGear(gearId: Long, onDone: (() -> Unit)? = null) {
+        runUnitAction("Equipped gear!", celebratory = false, onSuccess = onDone) { db.equipGear(gearId) }
+    }
+
+    fun autoEquipBest() {
+        dbExecutor.execute {
+            db.autoEquipBest().onSuccess { count ->
+                notifyToast(if (count > 0) "Auto-equipped best loadout!" else "Best loadout already equipped!", count > 0)
+                refreshSync()
+            }
+        }
+    }
+
+    fun temperGear(gearId: Long, onDone: ((OwnedGearItem) -> Unit)? = null) {
+        dbExecutor.execute {
+            db.temperGear(gearId).onSuccess { item ->
+                notifyToast("Tempered ${item.displayNameWithTemper()}!", true)
+                refreshSync()
+                onDone?.let { cb -> mainHandler.post { cb(item) } }
+            }.onFailure { err -> notifyToast(err.message ?: "Temper failed", false) }
+        }
+    }
+
+    fun salvageGear(gearId: Long) {
+        dbExecutor.execute {
+            db.salvageGear(gearId).onSuccess { dust ->
+                notifyToast("Salvaged for +$dust Essence Dust!", false)
+                refreshSync()
+            }.onFailure { err -> notifyToast(err.message ?: "Salvage failed", false) }
+        }
+    }
+
+    fun setSelectedBossDiff(diff: BossDifficulty) {
+        dbExecutor.execute {
+            db.setSelectedBossDiff(diff)
+            refreshSync()
+        }
+    }
+
+    fun completeBossFight(
+        boss: GuardianBoss,
+        difficulty: BossDifficulty,
+        victory: Boolean,
+        durationMs: Long,
+        parries: Int,
+        crits: Int,
+        maxCombo: Int,
+        onResult: ((BossArenaResult) -> Unit)? = null
+    ) {
+        dbExecutor.execute {
+            db.completeBossFight(boss, difficulty, victory, durationMs, parries, crits, maxCombo).onSuccess { res ->
+                val msg = if (res.victory) {
+                    val uniq = res.droppedUnique?.let { " ★ ${it.displayName}!" } ?: ""
+                    "Victory! +${res.trophiesEarned} Trophy +${res.coinsEarned}c$uniq"
+                } else {
+                    "Defeated by ${boss.bossName} — gear safe!"
+                }
+                notifyToast(msg, res.victory)
+                refreshSync()
+                onResult?.let { cb -> mainHandler.post { cb(res) } }
+            }.onFailure { err -> notifyToast(err.message ?: "Battle error", false) }
+        }
+    }
+
+    fun claimContract(slot: Int, onDone: ((GuildContract) -> Unit)? = null) {
+        dbExecutor.execute {
+            db.claimContract(slot).onSuccess { next ->
+                notifyToast("Contract claimed! Next: ${next.title}", true)
+                refreshSync()
+                onDone?.let { cb -> mainHandler.post { cb(next) } }
+            }.onFailure { err -> notifyToast(err.message ?: "Claim failed", false) }
+        }
+    }
+
+    fun rerollContract(slot: Int) {
+        dbExecutor.execute {
+            db.rerollContract(slot).onSuccess { next ->
+                notifyToast("New contract: ${next.title}", false)
+                refreshSync()
+            }
+        }
+    }
+
+    fun ascendSanctuary(onDone: ((Int) -> Unit)? = null) {
+        dbExecutor.execute {
+            db.ascendSanctuary().onSuccess { stars ->
+                notifyToast("✦ ASCENDED! Now ★$stars Astral Star (+${stars * 15}% Yield & +${stars * 20}% Loot)!", true)
+                refreshSync()
+                onDone?.let { cb -> mainHandler.post { cb(stars) } }
+            }.onFailure { err -> notifyToast(err.message ?: "Ascension locked", false) }
         }
     }
 

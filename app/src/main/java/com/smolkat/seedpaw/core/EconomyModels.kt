@@ -10,16 +10,16 @@ enum class CommodityType(
     val description: String
 ) {
     BAIT_TICKET(
-        "Bait Ticket", "Bait", 180L, 60L, 1_200L, 0xFF38BDF8.toInt(),
-        "Used for active seed scouting instead of 220 Coins"
+        "Bait Ticket", "Bait", 700L, 280L, 2_400L, 0xFF38BDF8.toInt(),
+        "Saves Coins vs 820c Scout when bought on dips"
     ),
     CATNIP_SHARD(
         "Catnip Shard", "Shard", 420L, 140L, 2_800L, 0xFF34D399.toInt(),
-        "Rare crafting shard dropped by high-tier visitors"
+        "Crafting & Tempering gem dropped by Bosses & Trails"
     ),
     FUSION_CATALYST(
-        "Fusion Catalyst", "Catalyst", 680L, 220L, 4_500L, 0xFFC084FC.toInt(),
-        "Halves Sanctuary Fusion coin burn when consumed"
+        "Fusion Catalyst", "Catalyst", 520L, 180L, 3_200L, 0xFFC084FC.toInt(),
+        "Halves Harmony Fusion coin burn for profitable upgrades"
     )
 }
 
@@ -28,13 +28,25 @@ enum class FoodTier(
     val costCoins: Long,
     val durationMinutes: Int,
     val appealScore: Int,
+    val yieldBonusPct: Int,
     val rarityLuckBps: Int,
+    val xpBonusPct: Int,
+    val bossCritBps: Int,
+    val staminaGain: Int,
     val colorArgb: Int
 ) {
-    KIBBLE("Kibble Bowl", 80L, 60, 12, 0, 0xFFD97706.toInt()),
-    SALMON("Salmon Bites", 450L, 90, 30, 350, 0xFFFB7185.toInt()),
-    SASHIMI("Sashimi Platter", 2_600L, 120, 58, 850, 0xFF38BDF8.toInt()),
-    TRUFFLE("Golden Feast", 16_000L, 180, 100, 1_500, 0xFFFBBF24.toInt())
+    KIBBLE("Kibble Bowl", 120L, 60, 12, 25, 0, 0, 0, 1, 0xFFD97706.toInt()),
+    SALMON("Salmon Bites", 650L, 90, 32, 45, 600, 10, 0, 2, 0xFFFB7185.toInt()),
+    SASHIMI("Sashimi Platter", 3_200L, 120, 60, 75, 1_200, 20, 500, 3, 0xFF38BDF8.toInt()),
+    TRUFFLE("Golden Feast", 14_000L, 180, 100, 120, 2_000, 35, 1_000, 6, 0xFFFBBF24.toInt());
+
+    fun buffSummary(): String {
+        val parts = mutableListOf("+${yieldBonusPct}% Yield")
+        if (rarityLuckBps > 0) parts.add("+${rarityLuckBps / 100}% Luck")
+        if (xpBonusPct > 0) parts.add("+${xpBonusPct}% XP")
+        if (bossCritBps > 0) parts.add("+${bossCritBps / 100}% Crit")
+        return parts.joinToString(" • ")
+    }
 }
 
 enum class ToyItem(
@@ -43,13 +55,14 @@ enum class ToyItem(
     val costShards: Long,
     val appealScore: Int,
     val yieldBonusBps: Int,
+    val bonusEffect: String,
     val accentArgb: Int
 ) {
-    YARN_BALL("Yarn Ball", 350L, 0L, 14, 400, 0xFFF472B6.toInt()),
-    CARDBOARD_FORT("Cardboard Fort", 1_800L, 0L, 26, 800, 0xFFD97706.toInt()),
-    SCRATCH_TOWER("Scratch Tower", 9_500L, 4L, 42, 1_300, 0xFF34D399.toInt()),
-    MOON_HAMMOCK("Moon Hammock", 52_000L, 18L, 64, 2_000, 0xFF818CF8.toInt()),
-    STAR_FOUNTAIN("Star Fountain", 320_000L, 75L, 95, 3_000, 0xFF38BDF8.toInt())
+    YARN_BALL("Yarn Ball", 350L, 0L, 14, 400, "+4% Yield", 0xFFF472B6.toInt()),
+    CARDBOARD_FORT("Cardboard Fort", 1_800L, 0L, 26, 900, "+9% Yield • +10 Max HP", 0xFFD97706.toInt()),
+    SCRATCH_TOWER("Scratch Tower", 9_500L, 5L, 44, 1_600, "+16% Yield • +5% Crit DMG", 0xFF34D399.toInt()),
+    MOON_HAMMOCK("Moon Hammock", 48_000L, 18L, 68, 2_500, "+25% Yield • +10% Offline Bait", 0xFF818CF8.toInt()),
+    STAR_FOUNTAIN("Star Fountain", 260_000L, 60L, 98, 4_000, "+40% Yield • +8% Unique Luck", 0xFF38BDF8.toInt())
 }
 
 enum class OrderSide { BUY, SELL }
@@ -78,7 +91,7 @@ data class CommodityOrder(
 
 data class CatListing(
     val id: Long,
-    val catEntityId: Long?, // non-null if owned by player
+    val catEntityId: Long?,
     val traits: CatTraits,
     val priceCoins: Long,
     val sellerName: String,
@@ -94,7 +107,7 @@ data class TraitBounty(
     val isPlayer: Boolean,
     val archetype: BotArchetype?,
     val minRarity: Rarity,
-    val requiredPattern: CoatPattern?, // null = any pattern
+    val requiredPattern: CoatPattern?,
     val minYieldPerMin: Long,
     val offerCoins: Long,
     val createdAtTick: Long
@@ -129,7 +142,11 @@ enum class LedgerTxType(val label: String, val isFaucet: Boolean, val isSink: Bo
     CATNIP_PARTY("Catnip Rush", false, true),
     MILESTONE_REWARD("Milestone", true, false),
     FORAGE_LOOT("Forage Loot", true, false),
-    GEAR_UPGRADE("Forage Gear", false, true),
+    GEAR_UPGRADE("Armory Forge", false, true),
+    GEAR_SALVAGE("Gear Salvage", true, false),
+    BOSS_LOOT("Guardian Chest", true, false),
+    CONTRACT_REWARD("Guild Contract", true, false),
+    ASCENSION_RESET("Ascension", false, true),
     CHAPTER_REWARD("Chronicle Relic", true, false)
 }
 
@@ -140,10 +157,10 @@ enum class StarterQuest(
     val rewardShards: Long,
     val rewardBait: Long
 ) {
-    SCOUT_ONE("1. Scout a New Companion", "Tap Scout below to meet a new cat", 180L, 0L, 1L),
-    REFILL_FOOD("2. Feed the Habitat", "Pick any Food Bowl to boost yield", 160L, 0L, 0L),
-    TRADE_MARKET("3. Try the Market", "Trade supplies or fill a Collector Bounty", 320L, 1L, 1L),
-    FUSE_CATS("4. First Sanctuary Fusion", "Combine 3 matching cats into a higher tier", 650L, 2L, 0L)
+    SCOUT_ONE("1. Scout a Companion", "Spend a Bait Ticket or Coins to meet a new cat", 260L, 1L, 1L),
+    REFILL_FOOD("2. Stock a Meal Bowl", "Refill your Food Bowl to buff yield & luck", 220L, 0L, 0L),
+    TRADE_MARKET("3. Visit the Bazaar", "Complete 1 commodity trade or fill a bounty", 420L, 1L, 1L),
+    FUSE_CATS("4. Harmony Fusion", "Combine 3 matching cats into a higher tier", 850L, 2L, 1L)
 }
 
 enum class Milestone(
@@ -155,25 +172,25 @@ enum class Milestone(
     val rewardBait: Long,
     val rewardCatalysts: Long
 ) {
-    CATDEX_5("Curious Collector", "Unlock 5 Catdex stamps", 5, 450L, 0L, 2L, 0L),
-    CATDEX_12("Pattern Spotter", "Unlock 12 Catdex stamps", 12, 2_800L, 2L, 0L, 1L),
-    CATDEX_24("Catdex Archivist", "Unlock 24 Catdex stamps", 24, 22_000L, 6L, 0L, 2L),
-    CATDEX_36("Grand Curator", "Complete all 36 Catdex stamps", 36, 200_000L, 25L, 0L, 5L),
-    FUSE_1("Apprentice Alchemist", "Complete 1 Sanctuary Fusion", 1, 700L, 1L, 0L, 1L),
-    FUSE_5("Master Alchemist", "Complete 5 Sanctuary Fusions", 5, 6_500L, 3L, 0L, 2L),
-    FUSE_15("Ascended Sanctuary", "Complete 15 Sanctuary Fusions", 15, 48_000L, 10L, 0L, 4L),
-    TRADE_3("Street Trader", "Complete 3 Market trades or bounties", 3, 1_100L, 1L, 2L, 0L),
-    TRADE_15("Market Mogul", "Complete 15 Market trades or bounties", 15, 16_000L, 5L, 0L, 2L),
-    TOYS_3("Cozy Decorator", "Own 3 permanent Habitat toys", 3, 4_200L, 2L, 2L, 0L),
-    TOYS_5("Dream Sanctuary", "Own all 5 permanent Habitat toys", 5, 95_000L, 18L, 0L, 3L),
-    OWN_PRISMATIC("Prismatic Miracle", "Discover or fuse a Prismatic cat", 1, 250_000L, 25L, 0L, 5L)
+    CATDEX_5("Curious Collector", "Unlock 5 Catdex stamps", 5, 550L, 1L, 1L, 0L),
+    CATDEX_12("Pattern Spotter", "Unlock 12 Catdex stamps", 12, 3_400L, 3L, 1L, 1L),
+    CATDEX_24("Catdex Archivist", "Unlock 24 Catdex stamps", 24, 24_000L, 8L, 2L, 2L),
+    CATDEX_36("Grand Curator", "Complete all 36 Catdex stamps", 36, 180_000L, 25L, 5L, 5L),
+    FUSE_1("Apprentice Alchemist", "Complete 1 Sanctuary Fusion", 1, 750L, 1L, 1L, 1L),
+    FUSE_5("Master Alchemist", "Complete 5 Sanctuary Fusions", 5, 6_500L, 4L, 1L, 2L),
+    FUSE_15("Ascended Sanctuary", "Complete 15 Sanctuary Fusions", 15, 42_000L, 12L, 2L, 4L),
+    TRADE_3("Street Trader", "Complete 3 Market trades or bounties", 3, 1_100L, 2L, 1L, 0L),
+    TRADE_15("Market Mogul", "Complete 15 Market trades or bounties", 15, 16_000L, 6L, 2L, 2L),
+    TOYS_3("Cozy Decorator", "Own 3 permanent Habitat toys", 3, 4_200L, 2L, 1L, 0L),
+    TOYS_5("Dream Sanctuary", "Own all 5 permanent Habitat toys", 5, 90_000L, 18L, 3L, 3L),
+    OWN_PRISMATIC("Prismatic Miracle", "Discover or fuse a Prismatic cat", 1, 180_000L, 25L, 4L, 5L)
 }
 
 enum class GamePhasePreset(val label: String, val summary: String) {
     EARLY("Early Game", "2 starter cats • 450c • Tutorial active"),
-    MID("Mid Game", "11 cats (Unc–Epic) • 18k c • 3 toys • 14/36 Catdex"),
-    LATE("Late Game", "20 cats (Rare–Mythic) • 160k c • 5 toys • 26/36 Catdex"),
-    ENDGAME("End Game", "28 cats (incl. Prismatic) • 1.2M c • 35/36 Catdex")
+    MID("Mid Game", "11 cats (Unc–Epic) • 18k c • T2/T3 Gear • Bosses"),
+    LATE("Late Game", "20 cats (Rare–Mythic) • 160k c • T4 Gear • Ascended"),
+    ENDGAME("End Game", "28 cats (incl. Prismatic) • 1.2M c • T5 Uniques")
 }
 
 data class LedgerEntry(

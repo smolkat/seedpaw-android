@@ -55,8 +55,18 @@ data class GameSnapshot(
     val totalScouts: Int = 0,
     val bossesCalmed: Int = 0,
     val gearLevels: Map<ForageGear, Int> = emptyMap(),
-    val claimedChapters: Set<SanctuaryChapter> = emptySet()
+    val claimedChapters: Set<SanctuaryChapter> = emptySet(),
+    // --- v2.0 Progression, Armory Gear, Boss Log, Contracts & Ascension ---
+    val essenceDust: Long = 0L,
+    val bossTrophies: Long = 0L,
+    val ascensionStars: Int = 0,
+    val gearInventory: List<OwnedGearItem> = emptyList(),
+    val bossLogs: Map<GuardianBoss, BossLogRecord> = emptyMap(),
+    val contracts: List<GuildContract> = emptyList(),
+    val selectedBossDiff: BossDifficulty = BossDifficulty.NORMAL
 ) {
+    val loadout: LoadoutSummary by lazy { GearMath.summarizeLoadout(gearInventory) }
+
     fun skillLevel(skill: SkillType): Int = SkillMath.levelForXp(skillXp[skill] ?: 0L)
     val totalLevel: Int get() = SkillMath.totalLevel(skillXp)
     val sanctuaryRoom: SanctuaryRoom get() = SanctuaryRoom.highestUnlocked(skillLevel(SkillType.CARETAKING))
@@ -65,6 +75,10 @@ data class GameSnapshot(
     val distinctActivePatterns: Int
         get() = cats.filter { !it.isListed && !it.isSandbox && it.inHabitat }.map { it.traits.pattern }.toSet().size
     val totalFusionsEstimate: Int get() = metrics.totalFusions
+    fun bossLog(boss: GuardianBoss): BossLogRecord = bossLogs[boss] ?: BossLogRecord(boss)
+    val canAscend: Boolean
+        get() = claimedChapters.contains(SanctuaryChapter.CH6_LOFT) ||
+            bossLogs.values.any { it.killsAt(BossDifficulty.ASCENDED) >= 1 }
     fun isScoutTierUnlocked(tier: ScoutTier): Boolean = tier.isUnlocked(
         foragingLv = skillLevel(SkillType.FORAGING),
         alchemyLv = skillLevel(SkillType.ALCHEMY),
@@ -75,4 +89,7 @@ data class GameSnapshot(
     )
     fun isChapterReady(chapter: SanctuaryChapter): Boolean =
         !claimedChapters.contains(chapter) && chapter.isCompleted(this)
+    fun leadCompanion(): CatEntity? = cats
+        .filter { !it.isListed && !it.isSandbox && it.inHabitat }
+        .maxByOrNull { it.traits.rarity.ordinal * 1_000L + it.traits.baseYieldPerMin }
 }

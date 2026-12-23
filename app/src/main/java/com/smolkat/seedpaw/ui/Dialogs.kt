@@ -65,8 +65,9 @@ object Dialogs {
         root.addView(
             UiTheme.label(
                 context,
-                "Perk: ${traits.perk.displayName} (${traits.perk.shortDesc})",
-                12f, p.textSecondary
+                "Perk: ${traits.perk.displayName} (${traits.perk.scaledSummary(traits.rarity)})\n" +
+                    "${traits.rarity.tierTitle}: ${traits.rarity.tierIdentitySummary()} • ${traits.pattern.element.badge} ${traits.pattern.element.displayName} (${traits.pattern.element.shortPerk})",
+                11.5f, p.textSecondary
             ).apply { layoutParams = UiTheme.marginTop(context, 4f) }
         )
         if (outcome.isNewCatdex) {
@@ -245,9 +246,10 @@ object Dialogs {
             else -> " [BENCH]"
         }
         meta.addView(UiTheme.label(context, "${traits.displayName}$statusTag", 17.5f, p.textPrimary, bold = true))
-        meta.addView(UiTheme.label(context, "${traits.rarity.displayName} • ${traits.pattern.displayName}", 13f, traits.rarity.colorArgb, bold = true))
+        meta.addView(UiTheme.label(context, "${traits.rarity.tierTitle} ${traits.rarity.displayName} • ${traits.pattern.element.badge} ${traits.pattern.displayName} (${traits.pattern.element.displayName})", 12.5f, traits.rarity.colorArgb, bold = true))
         meta.addView(UiTheme.label(context, "+${traits.baseYieldPerMin} Coins/min  •  Est. ${GameMath.formatCoins(fairVal)}", 12f, p.coin, tabular = true))
-        meta.addView(UiTheme.label(context, "Perk: ${traits.perk.displayName} (${traits.perk.shortDesc})", 11.5f, p.textSecondary))
+        meta.addView(UiTheme.label(context, "Perk: ${traits.perk.displayName} (${traits.perk.scaledSummary(traits.rarity)})", 11f, p.textSecondary))
+        meta.addView(UiTheme.label(context, "${traits.rarity.tierIdentitySummary()} • ${traits.pattern.element.shortPerk}", 10.5f, p.accent))
         header.addView(meta, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
         root.addView(header)
 
@@ -301,9 +303,11 @@ object Dialogs {
             }
             fun updateNet() {
                 val ask = priceInput.text.toString().toLongOrNull() ?: 0L
-                val tax = GameMath.calculateMarketTax(ask, snap.marketSavvyCount)
+                val merchantLv = snap.skillLevel(com.smolkat.seedpaw.core.SkillType.MERCHANTING)
+                val savvyDisc = GameMath.marketSavvyDiscountBps(snap.cats)
+                val tax = GameMath.calculateMarketTax(ask, snap.marketSavvyCount, merchantLevel = merchantLv, savvyBonusBpsOverride = savvyDisc)
                 val net = (ask - tax).coerceAtLeast(0L)
-                val cancelFee = GameMath.calculateCancelFee(ask)
+                val cancelFee = GameMath.calculateCancelFee(ask, merchantLevel = merchantLv)
                 netPreview.text = "Est. net after ${GameMath.formatBps(snap.effectiveTaxBps)} tax: ${GameMath.formatCoins(net)}c  •  Cancel fee: ${GameMath.formatCoins(cancelFee)}c"
             }
             updateNet()
@@ -413,7 +417,9 @@ object Dialogs {
                 previewLabel.setTextColor(p.coin)
                 previewLabel.text = "Max escrow: ${GameMath.formatCoins(gross)} Coins (surplus refunded if filled cheaper)"
             } else {
-                val tax = GameMath.calculateMarketTax(gross, snap.marketSavvyCount)
+                val merchantLv = snap.skillLevel(com.smolkat.seedpaw.core.SkillType.MERCHANTING)
+                val savvyDisc = GameMath.marketSavvyDiscountBps(snap.cats)
+                val tax = GameMath.calculateMarketTax(gross, snap.marketSavvyCount, merchantLevel = merchantLv, savvyBonusBpsOverride = savvyDisc)
                 val net = (gross - tax).coerceAtLeast(0L)
                 previewLabel.setTextColor(p.positive)
                 previewLabel.text = "Est. net: ${GameMath.formatCoins(net)} Coins (tax ${GameMath.formatCoins(tax)}c)"
