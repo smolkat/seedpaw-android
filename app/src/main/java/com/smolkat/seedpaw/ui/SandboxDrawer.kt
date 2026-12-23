@@ -110,6 +110,26 @@ object SandboxDrawer {
         }
         root.addView(offRow)
 
+        // 3b. Skills & Tutorial Onboarding QA
+        root.addView(UiTheme.label(context, "SKILLS & TUTORIAL QA", 10.5f, p.textSecondary, bold = true).apply { layoutParams = UiTheme.marginTop(context, 12f) })
+        val skillQaRow = LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL
+            layoutParams = UiTheme.marginTop(context, 6f)
+        }
+        skillQaRow.addView(UiTheme.pillButton(context, "+2 All Skills", p.accent, 0xFF100F1B.toInt(), sizeSp = 11f) {
+            controller.boostAllSkillsPlaytest(2)
+            dialog.dismiss()
+        }, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply { rightMargin = UiTheme.dp(context, 4f) })
+        skillQaRow.addView(UiTheme.pillButton(context, "Reset Tutorial", p.surfaceHigh, p.textPrimary, p.stroke, 11f) {
+            controller.setTutorialStagePlaytest(0)
+            dialog.dismiss()
+        }, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply { leftMargin = UiTheme.dp(context, 4f); rightMargin = UiTheme.dp(context, 4f) })
+        skillQaRow.addView(UiTheme.pillButton(context, "Skip Tut", p.surfaceHigh, p.positive, p.stroke, 11f) {
+            controller.setTutorialStagePlaytest(4)
+            dialog.dismiss()
+        }, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 0.8f).apply { leftMargin = UiTheme.dp(context, 4f) })
+        root.addView(skillQaRow)
+
         root.addView(UiTheme.label(context, "MARKET TIME WARP", 10.5f, p.textSecondary, bold = true).apply { layoutParams = UiTheme.marginTop(context, 12f) })
         val warpRow = LinearLayout(context).apply {
             orientation = LinearLayout.HORIZONTAL

@@ -7,6 +7,8 @@ import com.smolkat.seedpaw.core.CatEntity
 import com.smolkat.seedpaw.core.CoatPattern
 import com.smolkat.seedpaw.core.CommodityType
 import com.smolkat.seedpaw.core.FoodTier
+import com.smolkat.seedpaw.core.ForageBiome
+import com.smolkat.seedpaw.core.ForageExpeditionResult
 import com.smolkat.seedpaw.core.GamePhasePreset
 import com.smolkat.seedpaw.core.GameSnapshot
 import com.smolkat.seedpaw.core.LedgerEntry
@@ -381,6 +383,64 @@ class GameController(context: Context) {
         dbExecutor.execute {
             db.setThemeMode(mode)
             refreshSync()
+        }
+    }
+
+    fun setSelectedBiome(biome: ForageBiome) {
+        dbExecutor.execute {
+            db.setSelectedBiome(biome).onFailure { err ->
+                notifyToast(err.message ?: "Biome locked", false)
+            }
+            refreshSync()
+        }
+    }
+
+    fun toggleSoundMuted(onDone: ((Boolean) -> Unit)? = null) {
+        dbExecutor.execute {
+            db.toggleSoundMuted().onSuccess { muted ->
+                notifyToast(if (muted) "Sound muted" else "Sound enabled", false)
+                refreshSync()
+                onDone?.let { mainHandler.post { it(muted) } }
+            }
+        }
+    }
+
+    fun completeForageRun(
+        biome: ForageBiome,
+        nodesHit: Int,
+        maxCombo: Int,
+        onResult: ((ForageExpeditionResult) -> Unit)? = null
+    ) {
+        dbExecutor.execute {
+            db.completeForageRun(biome, nodesHit, maxCombo).onSuccess { res ->
+                val lvMsg = res.leveledUpTo?.let { " • FORAGING LV $it!" } ?: ""
+                notifyToast("Foraged +${res.coinsEarned}c +${res.xpEarned} XP$lvMsg", res.leveledUpTo != null || res.foundCat != null)
+                if (res.foundCat != null) {
+                    lastScouted = res.foundCat
+                }
+                refreshSync()
+                onResult?.let { cb -> mainHandler.post { cb(res) } }
+            }.onFailure { err ->
+                notifyToast(err.message ?: "Expedition failed", false)
+            }
+        }
+    }
+
+    fun boostAllSkillsPlaytest(levelsToAdd: Int = 2) {
+        dbExecutor.execute {
+            db.boostAllSkillsPlaytest(levelsToAdd).onSuccess {
+                notifyToast("Boosted all Skills +$levelsToAdd Lv & refilled Stamina!", true)
+                refreshSync()
+            }
+        }
+    }
+
+    fun setTutorialStagePlaytest(stage: Int) {
+        dbExecutor.execute {
+            db.setTutorialStagePlaytest(stage).onSuccess {
+                notifyToast(if (stage == 0) "Reset Tutorial to Stage 0" else "Set Tutorial Stage $stage", false)
+                refreshSync()
+            }
         }
     }
 

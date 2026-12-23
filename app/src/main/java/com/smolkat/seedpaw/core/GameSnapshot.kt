@@ -45,5 +45,15 @@ data class GameSnapshot(
     val partyRemainingMinutes: Int = 0,
     val harmonyBonusBps: Long = 0L,
     val totalTrades: Int = 0,
-    val claimedMilestones: Set<Milestone> = emptySet()
-)
+    val claimedMilestones: Set<Milestone> = emptySet(),
+    val skillXp: Map<SkillType, Long> = SkillType.entries.associateWith { 0L },
+    val forageStamina: Int = SkillMath.MAX_FORAGE_STAMINA,
+    val maxForageStamina: Int = SkillMath.MAX_FORAGE_STAMINA,
+    val tutorialStage: Int = 0,
+    val selectedBiome: ForageBiome = ForageBiome.SUNLIT_MEADOW,
+    val soundMuted: Boolean = false
+) {
+    fun skillLevel(skill: SkillType): Int = SkillMath.levelForXp(skillXp[skill] ?: 0L)
+    val totalLevel: Int get() = SkillMath.totalLevel(skillXp)
+    val sanctuaryRoom: SanctuaryRoom get() = SanctuaryRoom.highestUnlocked(skillLevel(SkillType.CARETAKING))
+}

@@ -11,6 +11,7 @@ import com.smolkat.seedpaw.core.GameMath
 import com.smolkat.seedpaw.core.GameSnapshot
 import com.smolkat.seedpaw.core.MarketEngine
 import com.smolkat.seedpaw.core.OrderSide
+import com.smolkat.seedpaw.core.SkillType
 import com.smolkat.seedpaw.data.GameController
 
 class MarketTab(
@@ -350,7 +351,8 @@ class MarketTab(
             row.addView(meta, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
 
             if (lst.isPlayer) {
-                val fee = GameMath.calculateCancelFee(lst.priceCoins)
+                val merchantLv = snap.skillLevel(SkillType.MERCHANTING)
+                val fee = GameMath.calculateCancelFee(lst.priceCoins, merchantLevel = merchantLv)
                 row.addView(UiTheme.pillButton(context, "Cancel (-${GameMath.formatCompact(fee)}c)", p.surfaceHigh, p.negative, p.stroke, 10.5f) {
                     controller.cancelListing(lst.id)
                 })
@@ -395,7 +397,8 @@ class MarketTab(
 
             when {
                 bnt.isPlayer -> {
-                    val fee = GameMath.calculateCancelFee(bnt.offerCoins)
+                    val merchantLv = snap.skillLevel(SkillType.MERCHANTING)
+                    val fee = GameMath.calculateCancelFee(bnt.offerCoins, merchantLevel = merchantLv)
                     row.addView(UiTheme.pillButton(context, "Cancel (-${GameMath.formatCompact(fee)}c)", p.surfaceHigh, p.negative, p.stroke, 10.5f) {
                         controller.cancelBounty(bnt.id)
                     })

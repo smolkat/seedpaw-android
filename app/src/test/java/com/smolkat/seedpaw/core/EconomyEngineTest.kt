@@ -237,4 +237,29 @@ class EconomyEngineTest {
         val c3 = CatEntity(3L, otherTraits.canonicalSeed, otherTraits, "B", 0L, CatOrigin.STARTER.label, inHabitat = true)
         assertEquals(GameMath.HARMONY_BPS_PER_EXTRA_PATTERN, GameMath.calculateHarmonyBonusBps(listOf(c1, c3)))
     }
+
+    @Test
+    fun skillsScaleExponentiallyAndUnlockBiomesAndPerks() {
+        assertEquals(1, SkillMath.levelForXp(0L))
+        assertEquals(0L, SkillMath.xpForLevel(1))
+        for (lv in 2 until 20) {
+            val deltaPrev = SkillMath.xpForLevel(lv) - SkillMath.xpForLevel(lv - 1)
+            val deltaNext = SkillMath.xpForLevel(lv + 1) - SkillMath.xpForLevel(lv)
+            assertTrue("XP per level must strictly increase at Lv $lv", deltaNext > deltaPrev)
+            assertEquals(lv, SkillMath.levelForXp(SkillMath.xpForLevel(lv)))
+        }
+        assertEquals(SanctuaryRoom.COZY_COTTAGE, SanctuaryRoom.highestUnlocked(1))
+        assertEquals(SanctuaryRoom.GARDEN_SUNROOM, SanctuaryRoom.highestUnlocked(4))
+        assertEquals(SanctuaryRoom.ASTRAL_PALACE, SanctuaryRoom.highestUnlocked(13))
+        assertEquals(7, SkillMath.maxPurrHearts(13))
+
+        val baseCancel = GameMath.calculateCancelFee(1_000L, merchantLevel = 1)
+        val freeCancel = GameMath.calculateCancelFee(1_000L, merchantLevel = 12)
+        assertTrue(baseCancel > 0L)
+        assertEquals(0L, freeCancel)
+
+        val baseFuse = GameMath.calculateFusionCost(Rarity.EPIC, 0, false, alchemyLevel = 1)
+        val perkFuse = GameMath.calculateFusionCost(Rarity.EPIC, 0, false, alchemyLevel = 8)
+        assertTrue(perkFuse < baseFuse)
+    }
 }

@@ -47,38 +47,40 @@ object GameMath {
     fun calculatePurrGiftCoins(totalYieldPerMin: Long): Long =
         maxOf(12L, (totalYieldPerMin * 45L) / 100L)
 
-    /** Calculates market tax in Coins burned using effective fee bps. */
-    fun calculateMarketTax(grossCoins: Long, marketSavvyCount: Int): Long {
+    /** Calculates market tax in Coins burned using effective fee bps (with Merchanting Lv7 bonus). */
+    fun calculateMarketTax(grossCoins: Long, marketSavvyCount: Int, merchantLevel: Int = 1): Long {
         if (grossCoins <= 0L) return 0L
-        val discount = marketSavvyCount.toLong() * SAVVY_PERK_DISCOUNT_BPS
-        val effectiveBps = (BASE_MARKET_TAX_BPS - discount).coerceIn(MIN_MARKET_TAX_BPS, BASE_MARKET_TAX_BPS)
+        val effectiveBps = effectiveMarketTaxBps(marketSavvyCount, merchantLevel)
         return ((grossCoins * effectiveBps) / 10_000L).coerceAtLeast(if (grossCoins >= 40L) 1L else 0L)
     }
 
-    fun effectiveMarketTaxBps(marketSavvyCount: Int): Long {
-        val discount = marketSavvyCount.toLong() * SAVVY_PERK_DISCOUNT_BPS
-        return (BASE_MARKET_TAX_BPS - discount).coerceIn(MIN_MARKET_TAX_BPS, BASE_MARKET_TAX_BPS)
+    fun effectiveMarketTaxBps(marketSavvyCount: Int, merchantLevel: Int = 1): Long {
+        val perkDiscount = marketSavvyCount.toLong() * SAVVY_PERK_DISCOUNT_BPS
+        val skillDiscount = if (merchantLevel >= 7) 50L else 0L
+        return (BASE_MARKET_TAX_BPS - perkDiscount - skillDiscount).coerceIn(MIN_MARKET_TAX_BPS, BASE_MARKET_TAX_BPS)
     }
 
-    fun calculateCancelFee(listingPriceCoins: Long): Long {
-        if (listingPriceCoins <= 0L) return 0L
+    fun calculateCancelFee(listingPriceCoins: Long, merchantLevel: Int = 1): Long {
+        if (listingPriceCoins <= 0L || merchantLevel >= 12) return 0L
         val pct = (listingPriceCoins * LISTING_CANCEL_FEE_BPS) / 10_000L
         return pct.coerceAtLeast(LISTING_CANCEL_MIN_FEE).coerceAtMost(listingPriceCoins)
     }
 
     /**
      * Sanctuary Fusion cost for retiring 3 cats of [rarity] into 1 cat of next tier.
-     * Discounted by Alchemist perk (-5% each, capped at -25%) and halved with a Fusion Catalyst.
+     * Discounted by Alchemist perk (-5% each, capped at -25%), Alchemy Lv8 (-15%), and Catalyst (-50%).
      */
     fun calculateFusionCost(
         rarity: Rarity,
         alchemistCount: Int,
-        useCatalyst: Boolean
+        useCatalyst: Boolean,
+        alchemyLevel: Int = 1
     ): Long {
         val base = rarity.fusionCostCoins
         if (base <= 0L) return 0L
-        val discountBps = (alchemistCount.toLong() * 500L).coerceAtMost(2_500L)
-        var cost = (base * (10_000L - discountBps)) / 10_000L
+        val perkDiscountBps = (alchemistCount.toLong() * 500L).coerceAtMost(2_500L)
+        val skillDiscountBps = if (alchemyLevel >= 8) 1_500L else 0L
+        var cost = (base * (10_000L - perkDiscountBps - skillDiscountBps)) / 10_000L
         if (useCatalyst) {
             cost /= 2L
         }
@@ -101,7 +103,8 @@ object GameMath {
         cats: List<CatEntity>,
         ownedToys: Set<ToyItem>,
         catdexStampCount: Int,
-        includeOfflineBonus: Boolean
+        includeOfflineBonus: Boolean,
+        caretakingLevel: Int = 1
     ): Long {
         val activeCats = cats.filter { !it.isListed && !it.isSandbox && it.inHabitat }
         if (activeCats.isEmpty()) return 0L
@@ -113,6 +116,7 @@ object GameMath {
         }
         var bonusBps = catdexStampCount.toLong() * CATDEX_YIELD_BPS_PER_STAMP
         bonusBps += calculateHarmonyBonusBps(activeCats)
+        bonusBps += SanctuaryRoom.highestUnlocked(caretakingLevel).bonusYieldBps
         for (toy in ownedToys) {
             bonusBps += toy.yieldBonusBps.toLong()
         }

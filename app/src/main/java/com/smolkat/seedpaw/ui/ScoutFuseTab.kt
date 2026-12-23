@@ -15,6 +15,7 @@ import com.smolkat.seedpaw.core.GameMath
 import com.smolkat.seedpaw.core.GameSnapshot
 import com.smolkat.seedpaw.core.PassivePerk
 import com.smolkat.seedpaw.core.Rarity
+import com.smolkat.seedpaw.core.SkillType
 import com.smolkat.seedpaw.data.GameController
 
 class ScoutFuseTab(
@@ -48,6 +49,7 @@ class ScoutFuseTab(
         val sig = buildString {
             append(snap.themeMode.name).append('|')
             append(snap.epicPity).append('/').append(snap.mythicPity).append('|')
+            append(snap.skillLevel(SkillType.ALCHEMY)).append('|').append(snap.tutorialStage).append('|')
             append(snap.commodities[CommodityType.BAIT_TICKET] ?: 0L).append('|')
             append(snap.commodities[CommodityType.FUSION_CATALYST] ?: 0L).append('|')
             append(snap.cats.joinToString(",") { "${it.id}:${it.isListed}:${it.inHabitat}:${it.isSandbox}" }).append('|')
@@ -87,6 +89,7 @@ class ScoutFuseTab(
         scoutBtns.addView(
             UiTheme.pillButton(context, "Scout (${GameMath.formatCompact(GameMath.SCOUT_COIN_COST)}c)", p.accent, 0xFF100F1B.toInt()) {
                 controller.scoutCat(useBaitTicket = false, astral = false) { outcome ->
+                    SoundEngine.playLevelUp()
                     if (outcome.cat.traits.rarity.isHighTier) UiTheme.celebrateHaptic(this)
                     Dialogs.showRevealModal(context, outcome, "New Scout Discovery!", controller, p)
                 }
@@ -96,6 +99,7 @@ class ScoutFuseTab(
         scoutBtns.addView(
             UiTheme.pillButton(context, "Use Bait ($baits)", p.surfaceHigh, 0xFF38BDF8.toInt(), 0xFF38BDF8.toInt()) {
                 controller.scoutCat(useBaitTicket = true, astral = false) { outcome ->
+                    SoundEngine.playLevelUp()
                     if (outcome.cat.traits.rarity.isHighTier) UiTheme.celebrateHaptic(this)
                     Dialogs.showRevealModal(context, outcome, "Bait Scout Discovery!", controller, p)
                 }
@@ -218,6 +222,7 @@ class ScoutFuseTab(
         val fuseBtn = UiTheme.pillButton(context, "Fuse (0/3)", p.surfaceHigh, p.textSecondary, p.stroke) {
             controller.fuseCats(selectedForFusion.toList(), useCatalyst) { outcome ->
                 selectedForFusion.clear()
+                SoundEngine.playFusion()
                 UiTheme.celebrateHaptic(this)
                 Dialogs.showRevealModal(context, outcome, "Sanctuary Fusion Complete!", controller, p)
             }
@@ -363,7 +368,7 @@ class ScoutFuseTab(
         val targetTier = if (sameRarity) selectedCats.first().traits.rarity.nextTier() else null
         val alchemists = snap.cats.count { !it.isListed && !it.isSandbox && it.inHabitat && it.traits.perk == PassivePerk.ALCHEMIST }
         val cost = if (sameRarity && targetTier != null) {
-            GameMath.calculateFusionCost(selectedCats.first().traits.rarity, alchemists, useCatalyst && catalysts > 0L)
+            GameMath.calculateFusionCost(selectedCats.first().traits.rarity, alchemists, useCatalyst && catalysts > 0L, alchemyLevel = snap.skillLevel(SkillType.ALCHEMY))
         } else 0L
 
         // Update 3-slot visual altar + target tier preview

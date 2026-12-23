@@ -14,6 +14,7 @@ import android.view.View
 import android.view.ViewConfiguration
 import com.smolkat.seedpaw.core.CatEntity
 import com.smolkat.seedpaw.core.FoodTier
+import com.smolkat.seedpaw.core.SanctuaryRoom
 import com.smolkat.seedpaw.core.ToyItem
 import kotlin.math.abs
 import kotlin.math.hypot
@@ -37,6 +38,14 @@ class HabitatCanvasView(context: Context) : View(context) {
     var activeFood: FoodTier? = null
     var ownedToys: Set<ToyItem> = emptySet()
     var partyActive: Boolean = false
+    var roomTheme: SanctuaryRoom = SanctuaryRoom.COZY_COTTAGE
+        set(value) {
+            if (field != value) {
+                field = value
+                cachedWallGrad = null
+                invalidate()
+            }
+        }
 
     var onCatPetted: ((CatEntity) -> Unit)? = null
     var onCatDoubleTapped: ((CatEntity) -> Unit)? = null
@@ -58,7 +67,18 @@ class HabitatCanvasView(context: Context) : View(context) {
     private var cachedGradH = 0f
 
     private data class CatHitbox(val cat: CatEntity, val cx: Float, val cy: Float, val r: Float)
+    private data class FloatingPopup(val normX: Float, val normY: Float, val text: String, val color: Int, val bornMs: Long)
     private val catHitboxes = ArrayList<CatHitbox>(6)
+    private val popups = ArrayList<FloatingPopup>(8)
+    private val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        textAlign = Paint.Align.CENTER
+        isFakeBoldText = true
+    }
+
+    fun showFloatingText(text: String, color: Int, normX: Float = 0.5f, normY: Float = 0.48f) {
+        popups.add(FloatingPopup(normX, normY, text, color, SystemClock.uptimeMillis()))
+        invalidate()
+    }
     private val bowlHitRect = RectF()
 
     private var downX = 0f
@@ -162,13 +182,33 @@ class HabitatCanvasView(context: Context) : View(context) {
         canvas.save()
         canvas.clipPath(path)
 
+        // Wall & floor palette driven by SanctuaryRoom theme
+        val wallTop = when (roomTheme) {
+            SanctuaryRoom.COZY_COTTAGE -> p.roomWall
+            SanctuaryRoom.GARDEN_SUNROOM -> if (p.isLight) 0xFFE6F4EA.toInt() else 0xFF122620.toInt()
+            SanctuaryRoom.STARLIGHT_LOFT -> if (p.isLight) 0xFFE8EAFE.toInt() else 0xFF111834.toInt()
+            SanctuaryRoom.ASTRAL_PALACE -> if (p.isLight) 0xFFF3E8FF.toInt() else 0xFF1F1235.toInt()
+        }
+        val wallBot = when (roomTheme) {
+            SanctuaryRoom.COZY_COTTAGE -> UiTheme.withAlpha(p.surfaceHigh, 255)
+            SanctuaryRoom.GARDEN_SUNROOM -> if (p.isLight) 0xFFD2EAD9.toInt() else 0xFF1A352D.toInt()
+            SanctuaryRoom.STARLIGHT_LOFT -> if (p.isLight) 0xFFD7DBFA.toInt() else 0xFF1B234A.toInt()
+            SanctuaryRoom.ASTRAL_PALACE -> if (p.isLight) 0xFFE7D3FF.toInt() else 0xFF2D1A4D.toInt()
+        }
+        val floorColor = when (roomTheme) {
+            SanctuaryRoom.COZY_COTTAGE -> p.roomFloor
+            SanctuaryRoom.GARDEN_SUNROOM -> if (p.isLight) 0xFFD5E0C5.toInt() else 0xFF17271E.toInt()
+            SanctuaryRoom.STARLIGHT_LOFT -> if (p.isLight) 0xFFD4D7EC.toInt() else 0xFF151930.toInt()
+            SanctuaryRoom.ASTRAL_PALACE -> if (p.isLight) 0xFFE2D4F4.toInt() else 0xFF20153A.toInt()
+        }
+
         // Wall background gradient (cached across frames)
         if (cachedWallGrad == null || cachedGradW != w || cachedGradH != h) {
             cachedGradW = w
             cachedGradH = h
             cachedWallGrad = LinearGradient(
                 0f, 0f, 0f, h * 0.65f,
-                p.roomWall, UiTheme.withAlpha(p.surfaceHigh, 255),
+                wallTop, wallBot,
                 Shader.TileMode.CLAMP
             )
         }
@@ -177,8 +217,41 @@ class HabitatCanvasView(context: Context) : View(context) {
         canvas.drawRect(0f, 0f, w, h * 0.64f, paint)
         paint.shader = null
 
+        // Theme-specific sanctuary architectural accents
+        when (roomTheme) {
+            SanctuaryRoom.COZY_COTTAGE -> Unit
+            SanctuaryRoom.GARDEN_SUNROOM -> {
+                paint.color = UiTheme.withAlpha(0xFF34D399.toInt(), 95)
+                for (i in 0..5) {
+                    val lx = w * (0.08f + i * 0.165f)
+                    val sway = sin(timeSec * 1.4f + i) * 3f
+                    canvas.drawOval(lx - 14f + sway, 4f, lx + 14f + sway, 32f, paint)
+                }
+            }
+            SanctuaryRoom.STARLIGHT_LOFT -> {
+                paint.color = UiTheme.withAlpha(0xFFFDE68A.toInt(), 180)
+                for (i in 0..6) {
+                    val lx = w * (0.08f + i * 0.14f)
+                    val ly = 14f + sin(i * 1.1f) * 8f
+                    canvas.drawCircle(lx, ly, if (((timeSec * 2 + i).toInt() % 3) == 0) 4.2f else 2.8f, paint)
+                }
+            }
+            SanctuaryRoom.ASTRAL_PALACE -> {
+                strokePaint.color = UiTheme.withAlpha(0xFFFBBF24.toInt(), 80)
+                strokePaint.strokeWidth = UiTheme.dp(context, 2f).toFloat()
+                scratchRect.set(w * 0.18f, h * 0.05f, w * 0.82f, h * 0.90f)
+                canvas.drawArc(scratchRect, 180f, 180f, false, strokePaint)
+                paint.color = UiTheme.withAlpha(0xFFE9D5FF.toInt(), 170)
+                for (i in 0..5) {
+                    val sx = w * (0.14f + i * 0.14f)
+                    val sy = h * (0.12f + ((timeSec * 0.15f + i * 0.19f) % 0.42f))
+                    canvas.drawCircle(sx, sy, 3.2f, paint)
+                }
+            }
+        }
+
         // Floor plank area
-        paint.color = p.roomFloor
+        paint.color = floorColor
         canvas.drawRect(0f, h * 0.62f, w, h, paint)
         strokePaint.color = UiTheme.withAlpha(p.stroke, 120)
         strokePaint.strokeWidth = UiTheme.dp(context, 1f).toFloat()
@@ -305,7 +378,8 @@ class HabitatCanvasView(context: Context) : View(context) {
         val unit = minOf(w, h)
         showCats.forEachIndexed { idx, cat ->
             val (fx, fy, fr) = slots[idx]
-            val cx = w * fx
+            val wander = if (fy >= 0.48f) sin(timeSec * 0.65f + idx * 1.9f) * w * 0.022f else 0f
+            val cx = w * fx + wander
             val cy = h * fy
             val rad = unit * fr
             val elapsedPet = if (petCatId == cat.id) (nowMs - petStartMs) else -1L
@@ -344,6 +418,26 @@ class HabitatCanvasView(context: Context) : View(context) {
                 paint.color = UiTheme.withAlpha(partyColors[i % partyColors.size], ((1f - c) * 200).toInt())
                 canvas.drawCircle(sx, sy, 4.5f, paint)
             }
+        }
+
+        // Tactile floating popups (+Coins / +XP)
+        textPaint.textSize = UiTheme.dp(context, 13.5f).toFloat()
+        val popIt = popups.iterator()
+        while (popIt.hasNext()) {
+            val pop = popIt.next()
+            val age = (nowMs - pop.bornMs).toFloat()
+            if (age > 1100f || age < 0f) {
+                popIt.remove()
+                continue
+            }
+            val prog = age / 1100f
+            textPaint.color = UiTheme.withAlpha(pop.color, ((1f - prog) * 255f).toInt().coerceIn(0, 255))
+            canvas.drawText(
+                pop.text,
+                w * pop.normX,
+                h * pop.normY - prog * UiTheme.dp(context, 34f),
+                textPaint
+            )
         }
 
         canvas.restore()
