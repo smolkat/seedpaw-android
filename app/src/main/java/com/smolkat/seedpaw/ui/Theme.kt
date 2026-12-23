@@ -146,11 +146,15 @@ object UiTheme {
             orientation = LinearLayout.VERTICAL
             val pad = dp(context, 14f)
             setPadding(pad, pad, pad, pad)
-            background = roundedBg(
-                fillColor = if (high) p.surfaceHigh else p.surface,
-                radiusPx = dp(context, radiusDp).toFloat(),
+            val fill = if (high) p.surfaceHigh else p.surface
+            val hi = if (high) p.surface else if (p.isLight) 0xFFFFFFFF.toInt() else p.surfaceHigh
+            background = CozyCardDrawable(
+                fillColor = fill,
+                highFill = hi,
                 strokeColor = p.stroke,
-                strokeWidthPx = dp(context, 1f).coerceAtLeast(1)
+                accentColor = p.accent,
+                radiusPx = dp(context, radiusDp).toFloat(),
+                density = context.resources.displayMetrics.density
             )
             if (p.isLight && !high) {
                 elevation = dp(context, 2.5f).toFloat()
@@ -197,12 +201,17 @@ object UiTheme {
         val h = dp(context, if (compact) 8f else 14f)
         val v = dp(context, if (compact) 8f else 9f)
         setPadding(h, v, h, v)
-        background = rippleBg(
+        val rPx = dp(context, 999f).toFloat()
+        val bevel = CozyBevelDrawable(
             fillColor = fillColor,
-            radiusPx = dp(context, 999f).toFloat(),
-            rippleColor = 0x33FFFFFF,
             strokeColor = strokeColor,
-            strokeWidthPx = if (strokeColor != Color.TRANSPARENT) dp(context, 1f).coerceAtLeast(1) else 0
+            radiusPx = rPx,
+            density = context.resources.displayMetrics.density
+        )
+        background = RippleDrawable(
+            ColorStateList.valueOf(0x33FFFFFF),
+            bevel,
+            roundedBg(Color.WHITE, rPx)
         )
         attachPressScale(this)
         setOnClickListener {

@@ -98,6 +98,9 @@ class HabitatTab(
             append(snap.themeMode.name).append('|')
             append(snap.tutorialStage).append('|')
             append(snap.skillLevel(SkillType.CARETAKING)).append('|')
+            append(snap.claimedChapters.size).append('|')
+            append(snap.totalScouts).append('|').append(snap.bossesCalmed).append('|')
+            append(snap.totalGearRanks).append('|')
             append(snap.forageStamina).append('|')
             append(snap.coins).append('|').append(snap.shards).append('|')
             append(snap.activeFood?.name).append(':').append(snap.foodRemainingMinutes).append('|')
@@ -161,7 +164,13 @@ class HabitatTab(
                 orientation = LinearLayout.VERTICAL
                 layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
             }
-            roomCol.addView(UiTheme.label(context, "${snap.sanctuaryRoom.displayName} • Caretaking Lv $careLv", 14.5f, p.textPrimary, bold = true))
+            val careCrest = SkillCrestView(context, SkillType.CARETAKING).apply {
+                layoutParams = LinearLayout.LayoutParams(UiTheme.dp(context, 34f), UiTheme.dp(context, 34f)).apply {
+                    rightMargin = UiTheme.dp(context, 10f)
+                }
+            }
+            top.addView(careCrest)
+            roomCol.addView(UiTheme.label(context, "${snap.sanctuaryRoom.title} • Caretaking Lv $careLv", 14.5f, p.textPrimary, bold = true))
             val shownYpm = if (snap.partyRemainingMinutes > 0) snap.totalYieldPerMin * 2L else snap.totalYieldPerMin
             val harmonyPct = snap.harmonyBonusBps / 100
             val infoLine = buildString {
@@ -207,6 +216,51 @@ class HabitatTab(
                 )
             }
             content.addView(statusCard)
+
+            // Active Chronicle Chapter Card
+            val currentChapter = com.smolkat.seedpaw.core.SanctuaryChapter.entries.firstOrNull { !snap.claimedChapters.contains(it) }
+            if (currentChapter != null) {
+                val ready = currentChapter.isCompleted(snap)
+                val chapCard = UiTheme.card(context, p, 18f, high = ready).apply {
+                    layoutParams = UiTheme.marginTop(context, 10f)
+                }
+                val chRow = LinearLayout(context).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    gravity = Gravity.CENTER_VERTICAL
+                }
+                chRow.addView(
+                    ItemEmblemView(context, ItemEmblemView.EmblemKind.RELIC).apply {
+                        layoutParams = LinearLayout.LayoutParams(UiTheme.dp(context, 34f), UiTheme.dp(context, 34f)).apply {
+                            rightMargin = UiTheme.dp(context, 10f)
+                        }
+                    }
+                )
+                val chCol = LinearLayout(context).apply {
+                    orientation = LinearLayout.VERTICAL
+                    layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+                }
+                chCol.addView(UiTheme.label(context, "${currentChapter.chapterNum} • ${currentChapter.title}", 13f, p.textPrimary, bold = true))
+                chCol.addView(UiTheme.label(context, "${currentChapter.goalSummary} (${currentChapter.progressLabel(snap)})", 11f, if (ready) p.positive else p.textSecondary, bold = ready))
+                chRow.addView(chCol)
+                if (ready) {
+                    chRow.addView(
+                        UiTheme.pillButton(context, "✦ Claim Relic", p.positive, UiTheme.onAccent(p), sizeSp = 11.5f) {
+                            controller.claimChapter(currentChapter) {
+                                SoundEngine.playLevelUp()
+                                UiTheme.celebrateHaptic(this)
+                            }
+                        }
+                    )
+                } else {
+                    chRow.addView(
+                        UiTheme.chip(context, "All Chapters", false, p, p.accent, compact = true) {
+                            onNavigateTab(4)
+                        }
+                    )
+                }
+                chapCard.addView(chRow)
+                content.addView(chapCard)
+            }
         }
 
         // Progressive disclosure:

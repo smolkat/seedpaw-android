@@ -74,13 +74,15 @@ object GameMath {
         rarity: Rarity,
         alchemistCount: Int,
         useCatalyst: Boolean,
-        alchemyLevel: Int = 1
+        alchemyLevel: Int = 1,
+        relicFusionDiscountBps: Long = 0L
     ): Long {
         val base = rarity.fusionCostCoins
         if (base <= 0L) return 0L
         val perkDiscountBps = (alchemistCount.toLong() * 500L).coerceAtMost(2_500L)
         val skillDiscountBps = if (alchemyLevel >= 8) 1_500L else 0L
-        var cost = (base * (10_000L - perkDiscountBps - skillDiscountBps)) / 10_000L
+        val totalDiscount = (perkDiscountBps + skillDiscountBps + relicFusionDiscountBps).coerceAtMost(6_000L)
+        var cost = (base * (10_000L - totalDiscount)) / 10_000L
         if (useCatalyst) {
             cost /= 2L
         }
@@ -97,14 +99,16 @@ object GameMath {
 
     /**
      * Total passive yield per minute across equipped habitat cats,
-     * amplified by toys, Catdex stamps (permanent even after sale!), and Zen Purr perks.
+     * amplified by toys, Catdex stamps, Chronicles relics, Hero Bell gear, and Zen Purr perks.
      */
     fun calculateTotalYieldPerMin(
         cats: List<CatEntity>,
         ownedToys: Set<ToyItem>,
         catdexStampCount: Int,
         includeOfflineBonus: Boolean,
-        caretakingLevel: Int = 1
+        caretakingLevel: Int = 1,
+        relicYieldBps: Long = 0L,
+        heroBellRank: Int = 0
     ): Long {
         val activeCats = cats.filter { !it.isListed && !it.isSandbox && it.inHabitat }
         if (activeCats.isEmpty()) return 0L
@@ -117,6 +121,8 @@ object GameMath {
         var bonusBps = catdexStampCount.toLong() * CATDEX_YIELD_BPS_PER_STAMP
         bonusBps += calculateHarmonyBonusBps(activeCats)
         bonusBps += SanctuaryRoom.highestUnlocked(caretakingLevel).bonusYieldBps
+        bonusBps += relicYieldBps
+        bonusBps += heroBellRank.coerceIn(0, ForageGear.MAX_RANK).toLong() * 1_200L
         for (toy in ownedToys) {
             bonusBps += toy.yieldBonusBps.toLong()
         }

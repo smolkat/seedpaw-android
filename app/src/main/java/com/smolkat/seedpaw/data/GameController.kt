@@ -3,12 +3,14 @@ package com.smolkat.seedpaw.data
 import android.content.Context
 import android.os.Handler
 import android.os.Looper
+import com.smolkat.seedpaw.core.BatchScoutOutcome
 import com.smolkat.seedpaw.core.CatEntity
 import com.smolkat.seedpaw.core.CoatPattern
 import com.smolkat.seedpaw.core.CommodityType
 import com.smolkat.seedpaw.core.FoodTier
 import com.smolkat.seedpaw.core.ForageBiome
 import com.smolkat.seedpaw.core.ForageExpeditionResult
+import com.smolkat.seedpaw.core.ForageGear
 import com.smolkat.seedpaw.core.GamePhasePreset
 import com.smolkat.seedpaw.core.GameSnapshot
 import com.smolkat.seedpaw.core.LedgerEntry
@@ -18,6 +20,8 @@ import com.smolkat.seedpaw.core.MintedCatOutcome
 import com.smolkat.seedpaw.core.OfflineReport
 import com.smolkat.seedpaw.core.OrderSide
 import com.smolkat.seedpaw.core.Rarity
+import com.smolkat.seedpaw.core.SanctuaryChapter
+import com.smolkat.seedpaw.core.ScoutTier
 import com.smolkat.seedpaw.core.StarterQuest
 import com.smolkat.seedpaw.core.ThemeMode
 import com.smolkat.seedpaw.core.ToyItem
@@ -249,6 +253,44 @@ class GameController(context: Context) {
         }
     }
 
+    fun scoutCatsBatch(
+        tier: ScoutTier,
+        useBaitTicket: Boolean,
+        astral: Boolean = false,
+        onMinted: ((BatchScoutOutcome) -> Unit)? = null
+    ) {
+        dbExecutor.execute {
+            db.scoutCatsBatch(tier, useBaitTicket, astral = astral).onSuccess { batch ->
+                batch.outcomes.lastOrNull()?.let {
+                    lastScouted = it.cat
+                    lastScoutedNewCatdex = it.isNewCatdex
+                }
+                refreshSync()
+                onMinted?.let { cb -> mainHandler.post { cb(batch) } }
+            }.onFailure { err ->
+                notifyToast(err.message ?: "Scout party failed", false)
+            }
+        }
+    }
+
+    fun claimChapter(chapter: SanctuaryChapter, onSuccess: (() -> Unit)? = null) {
+        runUnitAction("${chapter.chapterNum} Complete • ${chapter.relicName} Relic Unlocked!", celebratory = true, onSuccess = onSuccess) {
+            db.claimChapter(chapter)
+        }
+    }
+
+    fun upgradeForageGear(gear: ForageGear, onSuccess: ((Int) -> Unit)? = null) {
+        dbExecutor.execute {
+            db.upgradeForageGear(gear).onSuccess { rank ->
+                notifyToast("Upgraded ${gear.displayName} to Rank $rank!", true)
+                refreshSync()
+                onSuccess?.let { cb -> mainHandler.post { cb(rank) } }
+            }.onFailure { err ->
+                notifyToast(err.message ?: "Gear upgrade failed", false)
+            }
+        }
+    }
+
     fun fuseCats(catIds: List<Long>, useCatalyst: Boolean, onMinted: ((MintedCatOutcome) -> Unit)? = null) {
         dbExecutor.execute {
             db.fuseThreeCats(catIds, useCatalyst).onSuccess { outcome ->
@@ -409,12 +451,18 @@ class GameController(context: Context) {
         biome: ForageBiome,
         nodesHit: Int,
         maxCombo: Int,
+        bossDamagePct: Int = 0,
+        bossCalmed: Boolean = false,
         onResult: ((ForageExpeditionResult) -> Unit)? = null
     ) {
         dbExecutor.execute {
-            db.completeForageRun(biome, nodesHit, maxCombo).onSuccess { res ->
+            db.completeForageRun(biome, nodesHit, maxCombo, bossDamagePct, bossCalmed).onSuccess { res ->
                 val lvMsg = res.leveledUpTo?.let { " • FORAGING LV $it!" } ?: ""
-                notifyToast("Foraged +${res.coinsEarned}c +${res.xpEarned} XP$lvMsg", res.leveledUpTo != null || res.foundCat != null)
+                val bossMsg = if (res.bossCalmed) " • ${res.bossName} Soothed!" else ""
+                notifyToast(
+                    "Foraged +${res.coinsEarned}c +${res.xpEarned} XP$bossMsg$lvMsg",
+                    res.leveledUpTo != null || res.foundCat != null || res.bossCalmed
+                )
                 if (res.foundCat != null) {
                     lastScouted = res.foundCat
                 }

@@ -128,7 +128,9 @@ enum class LedgerTxType(val label: String, val isFaucet: Boolean, val isSink: Bo
     PURR_GIFT("Purr Gift", true, false),
     CATNIP_PARTY("Catnip Rush", false, true),
     MILESTONE_REWARD("Milestone", true, false),
-    FORAGE_LOOT("Forage Loot", true, false)
+    FORAGE_LOOT("Forage Loot", true, false),
+    GEAR_UPGRADE("Forage Gear", false, true),
+    CHAPTER_REWARD("Chronicle Relic", true, false)
 }
 
 enum class StarterQuest(

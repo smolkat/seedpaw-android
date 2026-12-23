@@ -15,6 +15,7 @@ import com.smolkat.seedpaw.core.GameMath
 import com.smolkat.seedpaw.core.GameSnapshot
 import com.smolkat.seedpaw.core.PassivePerk
 import com.smolkat.seedpaw.core.Rarity
+import com.smolkat.seedpaw.core.ScoutTier
 import com.smolkat.seedpaw.core.SkillType
 import com.smolkat.seedpaw.data.GameController
 
@@ -28,6 +29,7 @@ class ScoutFuseTab(
         setPadding(pad, UiTheme.dp(context, 8f), pad, UiTheme.dp(context, 24f))
     }
     private val selectedForFusion = linkedSetOf<Long>()
+    private var selectedTier = ScoutTier.SINGLE
     private var useCatalyst = true
     private var rarityFilter: Rarity? = null
     private var lastSignature = ""
@@ -45,11 +47,17 @@ class ScoutFuseTab(
 
     fun render(snap: GameSnapshot, p: Palette) {
         selectedForFusion.retainAll { id -> snap.cats.any { it.id == id && !it.isListed && !it.isSandbox } }
+        if (!snap.isScoutTierUnlocked(selectedTier)) {
+            selectedTier = ScoutTier.SINGLE
+        }
 
         val sig = buildString {
             append(snap.themeMode.name).append('|')
             append(snap.epicPity).append('/').append(snap.mythicPity).append('|')
-            append(snap.skillLevel(SkillType.ALCHEMY)).append('|').append(snap.tutorialStage).append('|')
+            append(snap.skillLevel(SkillType.ALCHEMY)).append('/').append(snap.skillLevel(SkillType.FORAGING)).append('|')
+            append(snap.totalLevel).append('|').append(snap.totalScouts).append('|').append(snap.metrics.totalFusions).append('|')
+            append(snap.catdexStamps.size).append('|').append(snap.tutorialStage).append('|')
+            append(selectedTier.name).append('|')
             append(snap.commodities[CommodityType.BAIT_TICKET] ?: 0L).append('|')
             append(snap.commodities[CommodityType.FUSION_CATALYST] ?: 0L).append('|')
             append(snap.cats.joinToString(",") { "${it.id}:${it.isListed}:${it.inHabitat}:${it.isSandbox}" }).append('|')
@@ -69,39 +77,92 @@ class ScoutFuseTab(
 
         // Active Scouting Card
         val scoutCard = UiTheme.card(context, p)
+        scoutCard.addView(
+            RibbonHeaderView(
+                context,
+                title = "WHISPERING BASKETS",
+                subtitle = if (EditionConfig.IS_PLAYTESTER) "Guild Scouting & Pity Rates" else "Guaranteed Epic+ every 25 • Mythic+ every 100",
+                ribbonColor = p.accent,
+                p = p
+            )
+        )
         if (EditionConfig.IS_PLAYTESTER) {
-            scoutCard.addView(UiTheme.label(context, "DETERMINISTIC SEED SCOUTING", 11f, p.textSecondary, bold = true))
-            scoutCard.addView(UiTheme.label(context, "SplitMix64 + CRC-16 • Transparent Pity", 15f, p.textPrimary, bold = true))
-            scoutCard.addView(UiTheme.label(context, "Common 55% • Unc 26% • Rare 12% • Epic 5% • Myth 1.7% • Prism 0.3%", 10.5f, p.textSecondary))
-        } else {
-            scoutCard.addView(UiTheme.label(context, "WHISKER SCOUTING", 11f, p.accent, bold = true))
-            scoutCard.addView(UiTheme.label(context, "Invite New Friends", 16f, p.textPrimary, bold = true))
-            scoutCard.addView(UiTheme.label(context, "Guaranteed Epic+ every 25 scouts • Mythic+ every 100", 11f, p.textSecondary))
+            scoutCard.addView(
+                UiTheme.label(context, "Odds: Common 55% • Unc 26% • Rare 12% • Epic 5% • Myth 1.7% • Prism 0.3%", 10.5f, p.textSecondary)
+                    .apply { layoutParams = UiTheme.marginTop(context, 6f) }
+            )
         }
 
-        scoutCard.addView(pityRow("Epic+ Pity", snap.epicPity, CatGenerator.EPIC_PITY_THRESHOLD, 0xFFC084FC.toInt(), p))
-        scoutCard.addView(pityRow("Mythic+ Pity", snap.mythicPity, CatGenerator.MYTHIC_PITY_THRESHOLD, 0xFFFB923C.toInt(), p))
+        scoutCard.addView(pityRow("Epic+ Blessing", snap.epicPity, CatGenerator.EPIC_PITY_THRESHOLD, 0xFFC084FC.toInt(), p))
+        scoutCard.addView(pityRow("Mythic+ Blessing", snap.mythicPity, CatGenerator.MYTHIC_PITY_THRESHOLD, 0xFFFB923C.toInt(), p))
+
+        // Level & Achievement Gated Batch Size Selector (1× / 3× / 5× / 10×)
+        scoutCard.addView(UiTheme.label(context, "CARAVAN SIZE (UNLOCK BY LEVELING & MILESTONES)", 10f, p.textSecondary, bold = true).apply {
+            layoutParams = UiTheme.marginTop(context, 10f)
+        })
+        val tierRow = LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL
+            layoutParams = UiTheme.marginTop(context, 6f)
+        }
+        val lockedHints = mutableListOf<String>()
+        for (tier in ScoutTier.entries) {
+            val unlocked = snap.isScoutTierUnlocked(tier)
+            if (!unlocked) lockedHints.add("${tier.count}×: ${tier.lockHint}")
+            val activeTier = unlocked && selectedTier == tier
+            val chipLabel = if (unlocked) "${tier.count}×" else "🔒 ${tier.count}×"
+            val chip = UiTheme.chip(
+                context,
+                chipLabel,
+                activeTier,
+                p,
+                if (unlocked) p.accent else p.textSecondary,
+                compact = true
+            ) {
+                if (unlocked) {
+                    SoundEngine.playTap()
+                    selectedTier = tier
+                    lastSignature = ""
+                    render(snap, p)
+                } else {
+                    SoundEngine.playTap()
+                    android.widget.Toast.makeText(context, tier.lockHint, android.widget.Toast.LENGTH_SHORT).show()
+                }
+            }.apply {
+                alpha = if (unlocked) 1f else 0.58f
+            }
+            tierRow.addView(chip, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
+                if (tier.ordinal > 0) leftMargin = UiTheme.dp(context, 5f)
+            })
+        }
+        scoutCard.addView(tierRow)
+        if (lockedHints.isNotEmpty()) {
+            scoutCard.addView(UiTheme.label(context, lockedHints.first(), 10.5f, p.warning).apply {
+                layoutParams = UiTheme.marginTop(context, 4f)
+            })
+        }
+
+        val countMult = selectedTier.count.toLong()
+        val coinCostTotal = GameMath.SCOUT_COIN_COST * countMult
+        val astralCostTotal = GameMath.ASTRAL_SCOUT_COIN_COST * countMult
+        val baitText = if (countMult > 1L) "Use ${countMult}× Bait ($baits)" else "Use Bait ($baits)"
+        val coinText = if (countMult > 1L) "Scout ${countMult}× (${GameMath.formatCompact(coinCostTotal)}c)" else "Scout (${GameMath.formatCompact(coinCostTotal)}c)"
 
         val scoutBtns = LinearLayout(context).apply {
             orientation = LinearLayout.HORIZONTAL
-            layoutParams = UiTheme.marginTop(context, 12f)
+            layoutParams = UiTheme.marginTop(context, 10f)
         }
         scoutBtns.addView(
-            UiTheme.pillButton(context, "Scout (${GameMath.formatCompact(GameMath.SCOUT_COIN_COST)}c)", p.accent, UiTheme.onAccent(p)) {
-                controller.scoutCat(useBaitTicket = false, astral = false) { outcome ->
-                    SoundEngine.playLevelUp()
-                    if (outcome.cat.traits.rarity.isHighTier) UiTheme.celebrateHaptic(this)
-                    Dialogs.showRevealModal(context, outcome, "New Scout Discovery!", controller, p)
+            UiTheme.pillButton(context, coinText, p.accent, UiTheme.onAccent(p)) {
+                controller.scoutCatsBatch(selectedTier, useBaitTicket = false, astral = false) { batch ->
+                    RevealTheaterDialog.showBatch(context, batch, "${selectedTier.buttonLabel} Discovery!", false, controller, p)
                 }
             },
             LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply { rightMargin = UiTheme.dp(context, 6f) }
         )
         scoutBtns.addView(
-            UiTheme.pillButton(context, "Use Bait ($baits)", p.surfaceHigh, 0xFF38BDF8.toInt(), 0xFF38BDF8.toInt()) {
-                controller.scoutCat(useBaitTicket = true, astral = false) { outcome ->
-                    SoundEngine.playLevelUp()
-                    if (outcome.cat.traits.rarity.isHighTier) UiTheme.celebrateHaptic(this)
-                    Dialogs.showRevealModal(context, outcome, "Bait Scout Discovery!", controller, p)
+            UiTheme.pillButton(context, baitText, p.surfaceHigh, 0xFF38BDF8.toInt(), 0xFF38BDF8.toInt()) {
+                controller.scoutCatsBatch(selectedTier, useBaitTicket = true, astral = false) { batch ->
+                    RevealTheaterDialog.showBatch(context, batch, "${selectedTier.buttonLabel} Discovery!", false, controller, p)
                 }
             },
             LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply { leftMargin = UiTheme.dp(context, 6f) }
@@ -109,18 +170,22 @@ class ScoutFuseTab(
         scoutCard.addView(scoutBtns)
 
         // Late-game Astral Scout sink (guaranteed Uncommon+, +2 pity)
+        val astralLabel = if (countMult > 1L) {
+            "✦ Astral ${countMult}× (${GameMath.formatCompact(astralCostTotal)}c • Unc+ & +${2 * countMult} Pity)"
+        } else {
+            "✦ Astral Scout (${GameMath.formatCompact(astralCostTotal)}c • Unc+ & +2 Pity)"
+        }
         scoutCard.addView(
             UiTheme.pillButton(
                 context,
-                "✦ Astral Scout (${GameMath.formatCompact(GameMath.ASTRAL_SCOUT_COIN_COST)}c • Unc+ & +2 Pity)",
+                astralLabel,
                 p.surfaceHigh,
                 0xFFC084FC.toInt(),
                 UiTheme.withAlpha(0xFFC084FC.toInt(), 150),
                 11.5f
             ) {
-                controller.scoutCat(useBaitTicket = false, astral = true) { outcome ->
-                    if (outcome.cat.traits.rarity.isHighTier) UiTheme.celebrateHaptic(this)
-                    Dialogs.showRevealModal(context, outcome, "Astral Scout Discovery!", controller, p)
+                controller.scoutCatsBatch(selectedTier, useBaitTicket = false, astral = true) { batch ->
+                    RevealTheaterDialog.showBatch(context, batch, "Astral Lantern Reveal!", false, controller, p)
                 }
             }.apply { layoutParams = UiTheme.marginTop(context, 8f) }
         )
@@ -152,7 +217,7 @@ class ScoutFuseTab(
                 orientation = LinearLayout.VERTICAL
                 setPadding(UiTheme.dp(context, 12f), 0, 0, 0)
             }
-            meta.addView(UiTheme.label(context, "LATEST DISCOVERY", 9.5f, p.textSecondary, bold = true))
+            meta.addView(UiTheme.label(context, "LATEST COMPANION", 9.5f, p.textSecondary, bold = true))
             meta.addView(UiTheme.label(context, cat.traits.displayName, 16f, p.textPrimary, bold = true))
             meta.addView(UiTheme.label(context, "${cat.traits.rarity.displayName} ${cat.traits.pattern.displayName} • +${cat.traits.baseYieldPerMin}/m", 12f, cat.traits.rarity.colorArgb, bold = true))
             if (EditionConfig.IS_PLAYTESTER) {
@@ -167,9 +232,9 @@ class ScoutFuseTab(
 
         // Sanctuary Fusion Card with 3-Slot Altar + Auto-Pick 3
         val fusionCard = UiTheme.card(context, p).apply { layoutParams = UiTheme.marginTop(context, 12f) }
-        val fuseTitle = if (EditionConfig.IS_PLAYTESTER) "SANCTUARY FUSION (DEFLATIONARY SINK)" else "HARMONY ALTAR"
-        fusionCard.addView(UiTheme.label(context, fuseTitle, 11f, p.textSecondary, bold = true))
-        fusionCard.addView(UiTheme.label(context, "Combine 3 same-rarity cats → 1 higher-tier cat", 13.5f, p.textPrimary, bold = true))
+        fusionCard.addView(
+            RibbonHeaderView(context, "HARMONY ALTAR", "Combine 3 matching cats → Higher Rarity", 0xFFC084FC.toInt(), p)
+        )
 
         // 3-slot visual altar
         val altar = LinearLayout(context).apply {
@@ -212,6 +277,12 @@ class ScoutFuseTab(
             gravity = Gravity.CENTER_VERTICAL
             layoutParams = UiTheme.marginTop(context, 8f)
         }
+        val catEmblem = ItemEmblemView(context, ItemEmblemView.EmblemKind.CATALYST).apply {
+            layoutParams = LinearLayout.LayoutParams(UiTheme.dp(context, 28f), UiTheme.dp(context, 28f)).apply {
+                rightMargin = UiTheme.dp(context, 6f)
+            }
+        }
+        catRow.addView(catEmblem)
         val catChip = UiTheme.chip(context, "Catalyst ($catalysts) -50%", useCatalyst && catalysts > 0L, p, 0xFFC084FC.toInt()) {
             useCatalyst = !useCatalyst
             refreshFusionControls(snap, p)
@@ -222,9 +293,7 @@ class ScoutFuseTab(
         val fuseBtn = UiTheme.pillButton(context, "Fuse (0/3)", p.surfaceHigh, p.textSecondary, p.stroke) {
             controller.fuseCats(selectedForFusion.toList(), useCatalyst) { outcome ->
                 selectedForFusion.clear()
-                SoundEngine.playFusion()
-                UiTheme.celebrateHaptic(this)
-                Dialogs.showRevealModal(context, outcome, "Sanctuary Fusion Complete!", controller, p)
+                RevealTheaterDialog.showSingle(context, outcome, "Harmony Altar Complete!", true, controller, p)
             }
         }
         fusionBtnTv = fuseBtn
@@ -368,7 +437,8 @@ class ScoutFuseTab(
         val targetTier = if (sameRarity) selectedCats.first().traits.rarity.nextTier() else null
         val alchemists = snap.cats.count { !it.isListed && !it.isSandbox && it.inHabitat && it.traits.perk == PassivePerk.ALCHEMIST }
         val cost = if (sameRarity && targetTier != null) {
-            GameMath.calculateFusionCost(selectedCats.first().traits.rarity, alchemists, useCatalyst && catalysts > 0L, alchemyLevel = snap.skillLevel(SkillType.ALCHEMY))
+            val relicDiscount = snap.claimedChapters.sumOf { it.fusionDiscountBps }
+            GameMath.calculateFusionCost(selectedCats.first().traits.rarity, alchemists, useCatalyst && catalysts > 0L, alchemyLevel = snap.skillLevel(SkillType.ALCHEMY), relicFusionDiscountBps = relicDiscount)
         } else 0L
 
         // Update 3-slot visual altar + target tier preview

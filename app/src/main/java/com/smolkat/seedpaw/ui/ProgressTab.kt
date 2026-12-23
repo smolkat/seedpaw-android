@@ -3,19 +3,20 @@ package com.smolkat.seedpaw.ui
 import android.content.Context
 import android.view.Gravity
 import android.view.View
+import android.view.animation.DecelerateInterpolator
 import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.ScrollView
-import android.widget.TextView
 import com.smolkat.seedpaw.core.GameMath
 import com.smolkat.seedpaw.core.GameSnapshot
 import com.smolkat.seedpaw.core.Milestone
+import com.smolkat.seedpaw.core.SanctuaryChapter
 import com.smolkat.seedpaw.core.SkillMath
 import com.smolkat.seedpaw.core.SkillType
 import com.smolkat.seedpaw.data.GameController
 
 /**
- * RuneScape-inspired Progress hub housing Skills & Level Unlocks, Milestones, and Catdex.
+ * Sanctuary Chronicles, Whisker Guild Mastery Skills, Milestones, and Catdex hub.
  */
 class ProgressTab(
     private val context: Context,
@@ -23,18 +24,25 @@ class ProgressTab(
 ) : LinearLayout(context) {
 
     private enum class SubTab(val label: String) {
+        CHRONICLES("Chronicles"),
         SKILLS("Skills"),
         MILESTONES("Milestones"),
         CATDEX("Catdex")
     }
 
-    private var activeSub = SubTab.SKILLS
+    private var activeSub = SubTab.CHRONICLES
     private val subBar = LinearLayout(context).apply {
         orientation = LinearLayout.HORIZONTAL
         val pad = UiTheme.dp(context, 14f)
         setPadding(pad, UiTheme.dp(context, 8f), pad, UiTheme.dp(context, 6f))
     }
     private val bodyHolder = FrameLayout(context)
+    private val chroniclesScroll = ScrollView(context).apply { isVerticalScrollBarEnabled = false }
+    private val chroniclesContent = LinearLayout(context).apply {
+        orientation = LinearLayout.VERTICAL
+        val pad = UiTheme.dp(context, 14f)
+        setPadding(pad, UiTheme.dp(context, 4f), pad, UiTheme.dp(context, 18f))
+    }
     private val skillsScroll = ScrollView(context).apply { isVerticalScrollBarEnabled = false }
     private val skillsContent = LinearLayout(context).apply {
         orientation = LinearLayout.VERTICAL
@@ -55,10 +63,12 @@ class ProgressTab(
 
     init {
         orientation = LinearLayout.VERTICAL
+        chroniclesScroll.addView(chroniclesContent)
         skillsScroll.addView(skillsContent)
         milestonesScroll.addView(milestonesContent)
         addView(subBar, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
         addView(bodyHolder, LayoutParams(LayoutParams.MATCH_PARENT, 0, 1f))
+        bodyHolder.addView(chroniclesScroll)
         bodyHolder.addView(skillsScroll)
         bodyHolder.addView(milestonesScroll)
         bodyHolder.addView(catdexTab)
@@ -67,6 +77,7 @@ class ProgressTab(
     fun render(snap: GameSnapshot, p: Palette) {
         lastSnap = snap
         lastPalette = p
+        chroniclesScroll.visibility = if (activeSub == SubTab.CHRONICLES) View.VISIBLE else View.GONE
         skillsScroll.visibility = if (activeSub == SubTab.SKILLS) View.VISIBLE else View.GONE
         milestonesScroll.visibility = if (activeSub == SubTab.MILESTONES) View.VISIBLE else View.GONE
         catdexTab.visibility = if (activeSub == SubTab.CATDEX) View.VISIBLE else View.GONE
@@ -77,6 +88,8 @@ class ProgressTab(
             append(snap.totalLevel).append('|')
             for (s in SkillType.entries) append(snap.skillXp[s] ?: 0L).append(',')
             append('|').append(snap.claimedMilestones.size).append('|')
+            append(snap.claimedChapters.size).append('|').append(snap.totalGearRanks).append('|')
+            append(snap.totalScouts).append('|').append(snap.bossesCalmed).append('|')
             append(snap.cats.size).append('|').append(snap.metrics.totalFusions).append('|')
             append(snap.totalTrades).append('|').append(snap.catdexStamps.size)
         }
@@ -85,6 +98,7 @@ class ProgressTab(
 
         rebuildSubBar(snap, p)
         when (activeSub) {
+            SubTab.CHRONICLES -> renderChronicles(snap, p)
             SubTab.SKILLS -> renderSkills(snap, p)
             SubTab.MILESTONES -> renderMilestones(snap, p)
             SubTab.CATDEX -> catdexTab.render(snap, p)
@@ -95,19 +109,21 @@ class ProgressTab(
         subBar.removeAllViews()
         for (st in SubTab.entries) {
             val selected = st == activeSub
-            val unclaimedCount = if (st == SubTab.MILESTONES) {
-                Milestone.entries.count { m ->
+            val readyBadge = when (st) {
+                SubTab.CHRONICLES -> SanctuaryChapter.entries.count { snap.isChapterReady(it) }
+                SubTab.MILESTONES -> Milestone.entries.count { m ->
                     !snap.claimedMilestones.contains(m) && Dialogs.milestoneProgress(snap, m) >= m.target
                 }
-            } else 0
-            val label = if (unclaimedCount > 0) "${st.label} ($unclaimedCount)" else st.label
+                else -> 0
+            }
+            val label = if (readyBadge > 0) "${st.label} ($readyBadge)" else st.label
             val btn = UiTheme.chip(
                 context,
                 label,
                 selected,
                 p,
                 p.accent,
-                compact = false
+                compact = true
             ) {
                 if (activeSub != st) {
                     SoundEngine.playTap()
@@ -117,8 +133,90 @@ class ProgressTab(
                 }
             }
             subBar.addView(btn, LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f).apply {
-                if (st.ordinal > 0) leftMargin = UiTheme.dp(context, 6f)
+                if (st.ordinal > 0) leftMargin = UiTheme.dp(context, 4f)
             })
+        }
+    }
+
+    private fun renderChronicles(snap: GameSnapshot, p: Palette) {
+        chroniclesContent.removeAllViews()
+        val claimedCount = snap.claimedChapters.size
+        val hero = UiTheme.card(context, p)
+        hero.addView(RibbonHeaderView(context, "SANCTUARY CHRONICLES ($claimedCount / ${SanctuaryChapter.entries.size})", "Restore ancient Relics across the Realm", p.accent, p))
+        val bonusParts = mutableListOf<String>()
+        val yBps = snap.claimedChapters.sumOf { it.yieldBonusBps }
+        val fBps = snap.claimedChapters.sumOf { it.fusionDiscountBps }
+        val stam = snap.claimedChapters.sumOf { it.extraStamina }
+        if (yBps > 0) bonusParts.add("+${yBps / 100}% Yield")
+        if (fBps > 0) bonusParts.add("-${fBps / 100}% Fusion Cost")
+        if (stam > 0) bonusParts.add("+$stam Max ⚡")
+        hero.addView(
+            UiTheme.label(
+                context,
+                if (bonusParts.isEmpty()) "Claim Chapter Relics to unlock permanent Sanctuary blessings." else "Active Relics: ${bonusParts.joinToString(" • ")}",
+                12f,
+                if (bonusParts.isEmpty()) p.textSecondary else p.positive,
+                bold = bonusParts.isNotEmpty()
+            ).apply { layoutParams = UiTheme.marginTop(context, 8f) }
+        )
+        chroniclesContent.addView(hero)
+
+        SanctuaryChapter.entries.forEachIndexed { idx, ch ->
+            val claimed = snap.claimedChapters.contains(ch)
+            val ready = !claimed && ch.isCompleted(snap)
+            val card = UiTheme.card(context, p, 18f, high = ready).apply {
+                layoutParams = UiTheme.marginTop(context, 10f)
+                alpha = 0f
+                translationY = UiTheme.dp(context, 10f).toFloat()
+            }
+            val top = LinearLayout(context).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+            }
+            val emblem = ItemEmblemView(context, ItemEmblemView.EmblemKind.RELIC).apply {
+                layoutParams = LayoutParams(UiTheme.dp(context, 38f), UiTheme.dp(context, 38f)).apply {
+                    rightMargin = UiTheme.dp(context, 10f)
+                }
+            }
+            top.addView(emblem)
+            val col = LinearLayout(context).apply {
+                orientation = LinearLayout.VERTICAL
+                layoutParams = LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f)
+            }
+            col.addView(UiTheme.label(context, "${ch.chapterNum} • ${ch.title}", 13.5f, if (claimed) p.positive else p.textPrimary, bold = true))
+            col.addView(UiTheme.label(context, ch.storyBlurb, 11f, p.textSecondary))
+            top.addView(col)
+            card.addView(top)
+
+            card.addView(UiTheme.label(context, "Goal: ${ch.goalSummary} (${ch.progressLabel(snap)})", 11.5f, if (ready) p.accent else p.textPrimary, bold = ready).apply {
+                layoutParams = UiTheme.marginTop(context, 6f)
+            })
+            val rew = buildString {
+                append("Relic: ${ch.relicName} (${ch.relicBonusText})")
+                append("  •  +${GameMath.formatCompact(ch.rewardCoins)}c")
+                if (ch.rewardShards > 0L) append(" +${ch.rewardShards}s")
+                if (ch.rewardBait > 0L) append(" +${ch.rewardBait} Bait")
+                if (ch.rewardCatalysts > 0L) append(" +${ch.rewardCatalysts} Cat.")
+            }
+            card.addView(UiTheme.label(context, rew, 11f, p.coin, bold = true).apply {
+                layoutParams = UiTheme.marginTop(context, 3f)
+            })
+
+            if (claimed) {
+                card.addView(UiTheme.chip(context, "✓ Relic Restored", true, p, p.positive, compact = true) {}.apply {
+                    layoutParams = UiTheme.marginTop(context, 8f)
+                })
+            } else if (ready) {
+                card.addView(UiTheme.pillButton(context, "✦ Claim ${ch.relicName} Relic", p.positive, UiTheme.onAccent(p), sizeSp = 12.5f) {
+                    controller.claimChapter(ch) {
+                        SoundEngine.playLevelUp()
+                        UiTheme.celebrateHaptic(this)
+                    }
+                }.apply { layoutParams = UiTheme.marginTop(context, 8f) })
+            }
+            chroniclesContent.addView(card)
+            card.animate().alpha(1f).translationY(0f).setStartDelay(idx * 35L).setDuration(220L)
+                .setInterpolator(DecelerateInterpolator()).start()
         }
     }
 
@@ -127,22 +225,21 @@ class ProgressTab(
         val maxTotal = SkillType.entries.size * SkillMath.MAX_LEVEL
 
         val hero = UiTheme.card(context, p)
+        hero.addView(RibbonHeaderView(context, "Total Level ${snap.totalLevel} / $maxTotal", "Whisker Guild Mastery • Lv 1 → 50", p.coin, p))
         val heroRow = LinearLayout(context).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
+            layoutParams = UiTheme.marginTop(context, 8f)
         }
-        val titleCol = LinearLayout(context).apply {
-            orientation = LinearLayout.VERTICAL
-            layoutParams = LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f)
-        }
-        titleCol.addView(UiTheme.label(context, "Total Level ${snap.totalLevel} / $maxTotal", 17f, p.coin, bold = true))
-        titleCol.addView(UiTheme.label(context, "Exponential RuneScape-style mastery • Lv 1 → 50", 11.5f, p.textSecondary))
-        heroRow.addView(titleCol)
-        heroRow.addView(UiTheme.chip(context, snap.sanctuaryRoom.displayName, false, p, p.accent, compact = true) {})
+        heroRow.addView(
+            UiTheme.label(context, "Sanctuary: ${snap.sanctuaryRoom.title}", 12.5f, p.textPrimary, bold = true),
+            LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f)
+        )
+        heroRow.addView(UiTheme.chip(context, "${snap.bossesCalmed} Guardians Soothed", false, p, p.accent, compact = true) {})
         hero.addView(heroRow)
         skillsContent.addView(hero)
 
-        for (skill in SkillType.entries) {
+        SkillType.entries.forEachIndexed { idx, skill ->
             val xp = snap.skillXp[skill] ?: 0L
             val lv = snap.skillLevel(skill)
             val floorXp = SkillMath.xpForLevel(lv)
@@ -152,11 +249,19 @@ class ProgressTab(
 
             val card = UiTheme.card(context, p).apply {
                 layoutParams = UiTheme.marginTop(context, 10f)
+                alpha = 0f
+                translationY = UiTheme.dp(context, 10f).toFloat()
             }
             val top = LinearLayout(context).apply {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER_VERTICAL
             }
+            val crest = SkillCrestView(context, skill).apply {
+                layoutParams = LayoutParams(UiTheme.dp(context, 40f), UiTheme.dp(context, 40f)).apply {
+                    rightMargin = UiTheme.dp(context, 10f)
+                }
+            }
+            top.addView(crest)
             val infoCol = LinearLayout(context).apply {
                 orientation = LinearLayout.VERTICAL
                 layoutParams = LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f)
@@ -185,7 +290,6 @@ class ProgressTab(
                 layoutParams = UiTheme.marginTop(context, 6f)
             })
 
-            // Progress Bar
             val barRadius = UiTheme.dp(context, 6f).toFloat()
             val bar = LinearLayout(context).apply {
                 orientation = LinearLayout.HORIZONTAL
@@ -200,7 +304,6 @@ class ProgressTab(
             bar.addView(View(context), LayoutParams(0, LayoutParams.MATCH_PARENT, (1f - frac).coerceAtLeast(0f)))
             card.addView(bar)
 
-            // Unlock Roadmap
             val unlocks = SkillMath.UNLOCKS.filter { it.skill == skill }
             if (unlocks.isNotEmpty()) {
                 card.addView(UiTheme.divider(context, p).apply {
@@ -238,6 +341,8 @@ class ProgressTab(
                 }
             }
             skillsContent.addView(card)
+            card.animate().alpha(1f).translationY(0f).setStartDelay(idx * 40L).setDuration(220L)
+                .setInterpolator(DecelerateInterpolator()).start()
         }
     }
 
@@ -245,8 +350,7 @@ class ProgressTab(
         milestonesContent.removeAllViews()
         val claimedCount = snap.claimedMilestones.size
         val head = UiTheme.card(context, p)
-        head.addView(UiTheme.label(context, "Sanctuary Milestones ($claimedCount / ${Milestone.entries.size})", 16f, p.textPrimary, bold = true))
-        head.addView(UiTheme.label(context, "Long-term goals awarding Coins & Catnip Shards as your Sanctuary grows.", 11.5f, p.textSecondary))
+        head.addView(RibbonHeaderView(context, "Sanctuary Milestones ($claimedCount / ${Milestone.entries.size})", "Guild honors & generous bounties", p.coin, p))
         milestonesContent.addView(head)
 
         for (m in Milestone.entries) {

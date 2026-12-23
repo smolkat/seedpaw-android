@@ -51,9 +51,28 @@ data class GameSnapshot(
     val maxForageStamina: Int = SkillMath.MAX_FORAGE_STAMINA,
     val tutorialStage: Int = 0,
     val selectedBiome: ForageBiome = ForageBiome.SUNLIT_MEADOW,
-    val soundMuted: Boolean = false
+    val soundMuted: Boolean = false,
+    val totalScouts: Int = 0,
+    val bossesCalmed: Int = 0,
+    val gearLevels: Map<ForageGear, Int> = emptyMap(),
+    val claimedChapters: Set<SanctuaryChapter> = emptySet()
 ) {
     fun skillLevel(skill: SkillType): Int = SkillMath.levelForXp(skillXp[skill] ?: 0L)
     val totalLevel: Int get() = SkillMath.totalLevel(skillXp)
     val sanctuaryRoom: SanctuaryRoom get() = SanctuaryRoom.highestUnlocked(skillLevel(SkillType.CARETAKING))
+    fun gearRank(gear: ForageGear): Int = (gearLevels[gear] ?: 0).coerceIn(0, ForageGear.MAX_RANK)
+    val totalGearRanks: Int get() = ForageGear.entries.sumOf { gearRank(it) }
+    val distinctActivePatterns: Int
+        get() = cats.filter { !it.isListed && !it.isSandbox && it.inHabitat }.map { it.traits.pattern }.toSet().size
+    val totalFusionsEstimate: Int get() = metrics.totalFusions
+    fun isScoutTierUnlocked(tier: ScoutTier): Boolean = tier.isUnlocked(
+        foragingLv = skillLevel(SkillType.FORAGING),
+        alchemyLv = skillLevel(SkillType.ALCHEMY),
+        totalLv = totalLevel,
+        totalScouts = totalScouts,
+        totalFusions = metrics.totalFusions,
+        catdexCount = catdexStamps.size
+    )
+    fun isChapterReady(chapter: SanctuaryChapter): Boolean =
+        !claimedChapters.contains(chapter) && chapter.isCompleted(this)
 }

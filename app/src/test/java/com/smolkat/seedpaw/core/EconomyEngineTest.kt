@@ -262,4 +262,36 @@ class EconomyEngineTest {
         val perkFuse = GameMath.calculateFusionCost(Rarity.EPIC, 0, false, alchemyLevel = 8)
         assertTrue(perkFuse < baseFuse)
     }
+
+    @Test
+    fun bulkScoutTiersAreStrictlyGatedByLevelsAndAchievements() {
+        assertTrue(ScoutTier.SINGLE.isUnlocked(1, 1, 4, 0, 0, 2))
+        assertFalse(ScoutTier.PARTY_3.isUnlocked(1, 1, 4, 5, 0, 2))
+        assertFalse(ScoutTier.PARTY_3.isUnlocked(2, 1, 5, 4, 0, 2))
+        assertTrue(ScoutTier.PARTY_3.isUnlocked(2, 1, 5, 5, 0, 2))
+
+        assertFalse(ScoutTier.BURST_5.isUnlocked(4, 3, 10, 10, 1, 5))
+        assertFalse(ScoutTier.BURST_5.isUnlocked(4, 4, 11, 10, 0, 5))
+        assertTrue(ScoutTier.BURST_5.isUnlocked(4, 4, 11, 10, 1, 5))
+
+        assertFalse(ScoutTier.CARAVAN_10.isUnlocked(6, 5, 19, 20, 4, 12))
+        assertFalse(ScoutTier.CARAVAN_10.isUnlocked(6, 5, 20, 20, 4, 11))
+        assertTrue(ScoutTier.CARAVAN_10.isUnlocked(6, 5, 20, 20, 4, 12))
+    }
+
+    @Test
+    fun earlyXpCurveChronicleRelicsAndGearScaleSmoothly() {
+        assertTrue("Lv 2 XP threshold must prevent instant jump on 1 Meadow run", SkillMath.xpForLevel(2) >= 100L)
+        assertEquals(SkillMath.MAX_FORAGE_STAMINA + 1, SkillMath.maxForageStamina(setOf(SanctuaryChapter.CH2_HOLLOW)))
+        assertEquals(GuardianBoss.BRAMBLE_BADGER, GuardianBoss.forBiome(ForageBiome.SUNLIT_MEADOW))
+        assertEquals(GuardianBoss.STARDUST_MOTH, GuardianBoss.forBiome(ForageBiome.ASTRAL_CANOPY))
+
+        for (gear in ForageGear.entries) {
+            val c0 = gear.upgradeCostCoins(0)
+            val c1 = gear.upgradeCostCoins(1)
+            val c2 = gear.upgradeCostCoins(2)
+            assertEquals(c0 * 3L, c1)
+            assertEquals(c1 * 3L, c2)
+        }
+    }
 }

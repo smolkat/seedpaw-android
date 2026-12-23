@@ -29,6 +29,7 @@ import com.smolkat.seedpaw.ui.ProgressTab
 import com.smolkat.seedpaw.ui.SandboxDrawer
 import com.smolkat.seedpaw.ui.ScoutFuseTab
 import com.smolkat.seedpaw.ui.SoundEngine
+import com.smolkat.seedpaw.ui.SparkleBurstOverlay
 import com.smolkat.seedpaw.ui.UiTheme
 
 class MainActivity : Activity() {
@@ -68,6 +69,7 @@ class MainActivity : Activity() {
     private lateinit var scoutFuseTab: ScoutFuseTab
     private lateinit var marketTab: MarketTab
     private lateinit var progressTab: ProgressTab
+    private lateinit var sparkleOverlay: SparkleBurstOverlay
 
     private var activeTab = Tab.HOME
     private val navItems = mutableListOf<Triple<Tab, NavIconView, TextView>>()
@@ -88,6 +90,7 @@ class MainActivity : Activity() {
             window.addFlags(WindowManager.LayoutParams.FLAG_TRANSLUCENT_STATUS)
         }
 
+        SoundEngine.init(this)
         controller = GameController(this)
         savedInstanceState?.getString("tab")?.let { saved ->
             activeTab = runCatching { Tab.valueOf(saved) }.getOrDefault(Tab.HOME)
@@ -284,6 +287,8 @@ class MainActivity : Activity() {
             bottomMargin = UiTheme.dp(this@MainActivity, 82f)
         }
         rootFrame.addView(bannerPill, bLp)
+        sparkleOverlay = SparkleBurstOverlay(this)
+        rootFrame.addView(sparkleOverlay, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
 
         setContentView(rootFrame)
         setupInsets()
@@ -347,6 +352,9 @@ class MainActivity : Activity() {
 
     private fun showBanner(msg: String, celebratory: Boolean) {
         val p = currentPalette()
+        if (celebratory) {
+            sparkleOverlay.triggerCenterBurst(p.accent)
+        }
         bannerPill.text = msg
         bannerPill.setTextColor(if (celebratory) 0xFF0A1412.toInt() else p.textPrimary)
         bannerPill.background = UiTheme.roundedBg(

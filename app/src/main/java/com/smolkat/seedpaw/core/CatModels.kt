@@ -118,6 +118,11 @@ data class MintedCatOutcome(
     val isNewCatdex: Boolean
 )
 
+data class BatchScoutOutcome(
+    val outcomes: List<MintedCatOutcome>,
+    val tier: ScoutTier
+)
+
 enum class CatOrigin(val label: String) {
     STARTER("Starter"),
     HABITAT("Habitat"),
