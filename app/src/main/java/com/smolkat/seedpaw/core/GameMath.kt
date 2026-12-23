@@ -10,20 +10,42 @@ object GameMath {
     const val SAVVY_PERK_DISCOUNT_BPS = 25L    // -0.25% per Market Savvy cat owned
     const val LISTING_CANCEL_FEE_BPS = 100L    // 1.00% listing cancellation/expiry fee
     const val LISTING_CANCEL_MIN_FEE = 10L
-    const val SCOUT_COIN_COST = 220L
+    const val SCOUT_COIN_COST = 240L
+    const val ASTRAL_SCOUT_COIN_COST = 2_400L
+    const val PARTY_COST_COINS = 1_200L
+    const val PARTY_COST_SHARDS = 2L
+    const val PARTY_DURATION_MINUTES = 10
+    const val MAX_PURR_ENERGY = 5
     const val MAX_OFFLINE_SECONDS = 86_400L    // 24 hours max delta tick
     const val HABITAT_BASE_VISITORS_PER_HR = 3L
     const val CATDEX_YIELD_BPS_PER_STAMP = 150L // +1.5% permanent yield per unique stamp
+    const val HARMONY_BPS_PER_EXTRA_PATTERN = 400L // +4.0% per distinct active pattern beyond 1st
     const val BASE_HABITAT_SLOTS = 4
     const val MAX_EXTRA_HABITAT_SLOTS = 6
 
     fun habitatCapacity(ownedToysCount: Int, extraSlots: Int): Int =
         BASE_HABITAT_SLOTS + ownedToysCount + extraSlots.coerceIn(0, MAX_EXTRA_HABITAT_SLOTS)
 
+    /** Exponential slot upgrade sink: 600c, 2.4k, 9.6k, 38.4k, 153.6k, 614.4k */
     fun habitatSlotUpgradeCost(currentExtraSlots: Int): Long {
-        val next = (currentExtraSlots + 1).toLong()
-        return 450L * next * next
+        var mult = 1L
+        val steps = currentExtraSlots.coerceIn(0, MAX_EXTRA_HABITAT_SLOTS)
+        for (i in 0 until steps) mult *= 4L
+        return 600L * mult
     }
+
+    /** Harmony bonus bps from having diverse coat patterns active simultaneously in Habitat. */
+    fun calculateHarmonyBonusBps(cats: List<CatEntity>): Long {
+        val activePatterns = cats
+            .filter { !it.isListed && !it.isSandbox && it.inHabitat }
+            .map { it.traits.pattern }
+            .toSet()
+            .size
+        return ((activePatterns - 1).coerceAtLeast(0).toLong() * HARMONY_BPS_PER_EXTRA_PATTERN)
+    }
+
+    fun calculatePurrGiftCoins(totalYieldPerMin: Long): Long =
+        maxOf(12L, (totalYieldPerMin * 45L) / 100L)
 
     /** Calculates market tax in Coins burned using effective fee bps. */
     fun calculateMarketTax(grossCoins: Long, marketSavvyCount: Int): Long {
@@ -90,6 +112,7 @@ object GameMath {
             if (cat.traits.perk == PassivePerk.ZEN_PURR) zenCount++
         }
         var bonusBps = catdexStampCount.toLong() * CATDEX_YIELD_BPS_PER_STAMP
+        bonusBps += calculateHarmonyBonusBps(activeCats)
         for (toy in ownedToys) {
             bonusBps += toy.yieldBonusBps.toLong()
         }

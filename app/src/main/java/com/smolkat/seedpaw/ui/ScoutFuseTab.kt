@@ -2,16 +2,19 @@ package com.smolkat.seedpaw.ui
 
 import android.content.Context
 import android.view.Gravity
+import android.widget.HorizontalScrollView
 import android.widget.LinearLayout
 import android.widget.ProgressBar
 import android.widget.ScrollView
 import android.widget.TextView
+import com.smolkat.seedpaw.EditionConfig
 import com.smolkat.seedpaw.core.CatEntity
 import com.smolkat.seedpaw.core.CatGenerator
 import com.smolkat.seedpaw.core.CommodityType
 import com.smolkat.seedpaw.core.GameMath
 import com.smolkat.seedpaw.core.GameSnapshot
 import com.smolkat.seedpaw.core.PassivePerk
+import com.smolkat.seedpaw.core.Rarity
 import com.smolkat.seedpaw.data.GameController
 
 class ScoutFuseTab(
@@ -25,12 +28,13 @@ class ScoutFuseTab(
     }
     private val selectedForFusion = linkedSetOf<Long>()
     private var useCatalyst = true
+    private var rarityFilter: Rarity? = null
     private var lastSignature = ""
 
-    // In-place views so tapping fusion tiles never tears down or jumps scroll!
     private var fusionStatusTv: TextView? = null
     private var fusionBtnTv: TextView? = null
     private var catalystChipTv: TextView? = null
+    private var altarRow: LinearLayout? = null
     private val tileRefs = mutableMapOf<Long, Triple<LinearLayout, TextView, CatEntity>>()
 
     init {
@@ -39,7 +43,6 @@ class ScoutFuseTab(
     }
 
     fun render(snap: GameSnapshot, p: Palette) {
-        // Drop deleted/listed/sandbox ids from selection
         selectedForFusion.retainAll { id -> snap.cats.any { it.id == id && !it.isListed && !it.isSandbox } }
 
         val sig = buildString {
@@ -48,7 +51,8 @@ class ScoutFuseTab(
             append(snap.commodities[CommodityType.BAIT_TICKET] ?: 0L).append('|')
             append(snap.commodities[CommodityType.FUSION_CATALYST] ?: 0L).append('|')
             append(snap.cats.joinToString(",") { "${it.id}:${it.isListed}:${it.inHabitat}:${it.isSandbox}" }).append('|')
-            append(snap.lastScoutedCat?.id ?: -1L)
+            append(snap.lastScoutedCat?.id ?: -1L).append('|')
+            append(rarityFilter?.name ?: "ALL")
         }
         if (sig == lastSignature) {
             refreshFusionControls(snap, p)
@@ -63,9 +67,15 @@ class ScoutFuseTab(
 
         // Active Scouting Card
         val scoutCard = UiTheme.card(context, p)
-        scoutCard.addView(UiTheme.label(context, "DETERMINISTIC SEED SCOUTING", 11f, p.textSecondary, bold = true))
-        scoutCard.addView(UiTheme.label(context, "SplitMix64 + CRC-16 • Transparent Pity", 15f, p.textPrimary, bold = true))
-        scoutCard.addView(UiTheme.label(context, "Common 55% • Unc 26% • Rare 12% • Epic 5% • Myth 1.7% • Prism 0.3%", 10.5f, p.textSecondary))
+        if (EditionConfig.IS_PLAYTESTER) {
+            scoutCard.addView(UiTheme.label(context, "DETERMINISTIC SEED SCOUTING", 11f, p.textSecondary, bold = true))
+            scoutCard.addView(UiTheme.label(context, "SplitMix64 + CRC-16 • Transparent Pity", 15f, p.textPrimary, bold = true))
+            scoutCard.addView(UiTheme.label(context, "Common 55% • Unc 26% • Rare 12% • Epic 5% • Myth 1.7% • Prism 0.3%", 10.5f, p.textSecondary))
+        } else {
+            scoutCard.addView(UiTheme.label(context, "SCOUT FOR CATS", 11f, p.accent, bold = true))
+            scoutCard.addView(UiTheme.label(context, "Find New Companions", 16f, p.textPrimary, bold = true))
+            scoutCard.addView(UiTheme.label(context, "Guaranteed Epic+ every 25 scouts • Mythic+ every 100", 11f, p.textSecondary))
+        }
 
         scoutCard.addView(pityRow("Epic+ Pity", snap.epicPity, CatGenerator.EPIC_PITY_THRESHOLD, 0xFFC084FC.toInt(), p))
         scoutCard.addView(pityRow("Mythic+ Pity", snap.mythicPity, CatGenerator.MYTHIC_PITY_THRESHOLD, 0xFFFB923C.toInt(), p))
@@ -75,8 +85,8 @@ class ScoutFuseTab(
             layoutParams = UiTheme.marginTop(context, 12f)
         }
         scoutBtns.addView(
-            UiTheme.pillButton(context, "Scout (${GameMath.SCOUT_COIN_COST}c)", p.accent, 0xFF100F1B.toInt()) {
-                controller.scoutCat(useBaitTicket = false) { outcome ->
+            UiTheme.pillButton(context, "Scout (${GameMath.formatCompact(GameMath.SCOUT_COIN_COST)}c)", p.accent, 0xFF100F1B.toInt()) {
+                controller.scoutCat(useBaitTicket = false, astral = false) { outcome ->
                     if (outcome.cat.traits.rarity.isHighTier) UiTheme.celebrateHaptic(this)
                     Dialogs.showRevealModal(context, outcome, "New Scout Discovery!", controller, p)
                 }
@@ -85,7 +95,7 @@ class ScoutFuseTab(
         )
         scoutBtns.addView(
             UiTheme.pillButton(context, "Use Bait ($baits)", p.surfaceHigh, 0xFF38BDF8.toInt(), 0xFF38BDF8.toInt()) {
-                controller.scoutCat(useBaitTicket = true) { outcome ->
+                controller.scoutCat(useBaitTicket = true, astral = false) { outcome ->
                     if (outcome.cat.traits.rarity.isHighTier) UiTheme.celebrateHaptic(this)
                     Dialogs.showRevealModal(context, outcome, "Bait Scout Discovery!", controller, p)
                 }
@@ -94,11 +104,29 @@ class ScoutFuseTab(
         )
         scoutCard.addView(scoutBtns)
 
-        // Pure verification inspector (sandbox import lives inside LAB only)
-        scoutCard.addView(UiTheme.pillButton(context, "Verify Any CAT-V1 Seed", p.surfaceHigh, p.textPrimary, p.stroke, 11.5f) {
-            val example = snap.cats.firstOrNull()?.canonicalSeed ?: "CAT-V1-8F3A91C044E2B719-3D4A"
-            Dialogs.showSeedInspector(context, example, controller, p, allowImport = false)
-        }.apply { layoutParams = UiTheme.marginTop(context, 8f) })
+        // Late-game Astral Scout sink (guaranteed Uncommon+, +2 pity)
+        scoutCard.addView(
+            UiTheme.pillButton(
+                context,
+                "✦ Astral Scout (${GameMath.formatCompact(GameMath.ASTRAL_SCOUT_COIN_COST)}c • Unc+ & +2 Pity)",
+                p.surfaceHigh,
+                0xFFC084FC.toInt(),
+                UiTheme.withAlpha(0xFFC084FC.toInt(), 150),
+                11.5f
+            ) {
+                controller.scoutCat(useBaitTicket = false, astral = true) { outcome ->
+                    if (outcome.cat.traits.rarity.isHighTier) UiTheme.celebrateHaptic(this)
+                    Dialogs.showRevealModal(context, outcome, "Astral Scout Discovery!", controller, p)
+                }
+            }.apply { layoutParams = UiTheme.marginTop(context, 8f) }
+        )
+
+        if (EditionConfig.IS_PLAYTESTER) {
+            scoutCard.addView(UiTheme.pillButton(context, "Verify Any CAT-V1 Seed", p.surfaceHigh, p.textPrimary, p.stroke, 11.5f) {
+                val example = snap.cats.firstOrNull()?.canonicalSeed ?: "CAT-V1-8F3A91C044E2B719-3D4A"
+                Dialogs.showSeedInspector(context, example, controller, p, allowImport = false)
+            }.apply { layoutParams = UiTheme.marginTop(context, 8f) })
+        }
         content.addView(scoutCard)
 
         // Last Discovered Spotlight Card
@@ -123,20 +151,57 @@ class ScoutFuseTab(
             meta.addView(UiTheme.label(context, "LATEST DISCOVERY", 9.5f, p.textSecondary, bold = true))
             meta.addView(UiTheme.label(context, cat.traits.displayName, 16f, p.textPrimary, bold = true))
             meta.addView(UiTheme.label(context, "${cat.traits.rarity.displayName} ${cat.traits.pattern.displayName} • +${cat.traits.baseYieldPerMin}/m", 12f, cat.traits.rarity.colorArgb, bold = true))
-            meta.addView(UiTheme.label(context, cat.canonicalSeed, 10f, p.textSecondary, tabular = true))
+            if (EditionConfig.IS_PLAYTESTER) {
+                meta.addView(UiTheme.label(context, cat.canonicalSeed, 10f, p.textSecondary, tabular = true))
+            } else {
+                meta.addView(UiTheme.label(context, "Perk: ${cat.traits.perk.displayName} • Tap for details", 10.5f, p.textSecondary))
+            }
             row.addView(meta, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
             spot.addView(row)
             content.addView(spot)
         }
 
-        // Sanctuary Fusion Sink Card
+        // Sanctuary Fusion Card with 3-Slot Altar + Auto-Pick 3
         val fusionCard = UiTheme.card(context, p).apply { layoutParams = UiTheme.marginTop(context, 12f) }
-        fusionCard.addView(UiTheme.label(context, "SANCTUARY FUSION (DEFLATIONARY SINK)", 11f, p.textSecondary, bold = true))
-        fusionCard.addView(UiTheme.label(context, "Retire 3 same-rarity cats → Mint 1 higher-tier seed", 13.5f, p.textPrimary, bold = true))
+        val fuseTitle = if (EditionConfig.IS_PLAYTESTER) "SANCTUARY FUSION (DEFLATIONARY SINK)" else "SANCTUARY FUSION"
+        fusionCard.addView(UiTheme.label(context, fuseTitle, 11f, p.textSecondary, bold = true))
+        fusionCard.addView(UiTheme.label(context, "Combine 3 same-rarity cats → 1 higher-tier cat", 13.5f, p.textPrimary, bold = true))
 
-        val statusTv = UiTheme.label(context, "", 12f, p.textSecondary, tabular = true)
+        // 3-slot visual altar
+        val altar = LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            layoutParams = UiTheme.marginTop(context, 10f)
+        }
+        altarRow = altar
+        fusionCard.addView(altar)
+
+        val statusTv = UiTheme.label(context, "", 12f, p.textSecondary, tabular = true).apply {
+            layoutParams = UiTheme.marginTop(context, 8f)
+        }
         fusionStatusTv = statusTv
         fusionCard.addView(statusTv)
+
+        val quickRow = LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            layoutParams = UiTheme.marginTop(context, 8f)
+        }
+        quickRow.addView(
+            UiTheme.pillButton(context, "✦ Auto-Pick 3", p.accentSoft, p.accent, UiTheme.withAlpha(p.accent, 140), 11.5f) {
+                autoPickThree(snap)
+                refreshFusionControls(snap, p)
+            },
+            LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply { rightMargin = UiTheme.dp(context, 5f) }
+        )
+        quickRow.addView(
+            UiTheme.pillButton(context, "Clear", p.surfaceHigh, p.textSecondary, p.stroke, 11.5f) {
+                selectedForFusion.clear()
+                refreshFusionControls(snap, p)
+            },
+            LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT)
+        )
+        fusionCard.addView(quickRow)
 
         val catRow = LinearLayout(context).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -162,60 +227,138 @@ class ScoutFuseTab(
         fusionCard.addView(catRow)
         content.addView(fusionCard)
 
-        // Cat Selection Grid (2 columns, excludes listed & sandbox)
+        // Eligible Cat Grid with Rarity Filter Chips + Smart Fodder Sorting
+        val eligibleAll = snap.cats.filter { !it.isListed && !it.isSandbox && it.traits.rarity != Rarity.PRISMATIC }
         val gridCard = UiTheme.card(context, p).apply { layoutParams = UiTheme.marginTop(context, 12f) }
-        gridCard.addView(UiTheme.label(context, "TAP TO SELECT FOR FUSION • LONG-PRESS FOR SEED DETAILS", 10f, p.textSecondary, bold = true))
-        val eligible = snap.cats.filter { !it.isListed && !it.isSandbox }
-        for (i in eligible.indices step 2) {
-            val row = LinearLayout(context).apply {
-                orientation = LinearLayout.HORIZONTAL
-                layoutParams = UiTheme.marginTop(context, 8f)
-            }
-            for (j in 0..1) {
-                val cat = eligible.getOrNull(i + j)
-                if (cat == null) {
-                    row.addView(LinearLayout(context), LinearLayout.LayoutParams(0, 1, 1f))
-                    continue
+        gridCard.addView(UiTheme.label(context, "FILTER BY RARITY • TAP TO ADD • HOLD TO INSPECT", 10f, p.textSecondary, bold = true))
+
+        val filterScroll = HorizontalScrollView(context).apply {
+            isHorizontalScrollBarEnabled = false
+            layoutParams = UiTheme.marginTop(context, 8f)
+        }
+        val filterRow = LinearLayout(context).apply { orientation = LinearLayout.HORIZONTAL }
+        filterRow.addView(
+            UiTheme.chip(context, "All (${eligibleAll.size})", rarityFilter == null, p, p.accent, compact = true) {
+                rarityFilter = null
+                lastSignature = ""
+                render(snap, p)
+            }.apply {
+                layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+                    rightMargin = UiTheme.dp(context, 5f)
                 }
-                lateinit var yieldLabel: TextView
-                val tile = LinearLayout(context).apply {
-                    orientation = LinearLayout.VERTICAL
-                    gravity = Gravity.CENTER_HORIZONTAL
-                    val pad = UiTheme.dp(context, 8f)
-                    setPadding(pad, pad, pad, pad)
-                    setOnClickListener {
-                        if (selectedForFusion.contains(cat.id)) selectedForFusion.remove(cat.id)
-                        else if (selectedForFusion.size < 3) selectedForFusion.add(cat.id)
-                        refreshFusionControls(snap, p)
-                    }
-                    setOnLongClickListener {
-                        Dialogs.showCatDetail(context, cat, controller, p)
-                        true
+            }
+        )
+        Rarity.entries.filter { it != Rarity.PRISMATIC }.forEach { r ->
+            val cnt = eligibleAll.count { it.traits.rarity == r }
+            val readyTag = if (cnt >= 3) " ★" else ""
+            filterRow.addView(
+                UiTheme.chip(context, "${r.displayName.take(4)} ($cnt)$readyTag", rarityFilter == r, p, r.colorArgb, compact = true) {
+                    rarityFilter = r
+                    lastSignature = ""
+                    render(snap, p)
+                }.apply {
+                    layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+                        rightMargin = UiTheme.dp(context, 5f)
                     }
                 }
-                tile.addView(CatCanvasView(context).apply {
-                    traits = cat.traits
-                    animateIdle = false
-                    layoutParams = LinearLayout.LayoutParams(UiTheme.dp(context, 58f), UiTheme.dp(context, 58f))
-                })
-                tile.addView(UiTheme.label(context, cat.traits.displayName, 12f, p.textPrimary, bold = true, singleLine = true))
-                tile.addView(UiTheme.label(context, "${cat.traits.rarity.displayName} • ${cat.traits.pattern.displayName}", 10f, cat.traits.rarity.colorArgb, singleLine = true))
-                yieldLabel = UiTheme.label(context, "+${cat.traits.baseYieldPerMin}/m", 10.5f, p.coin, tabular = true)
-                tile.addView(yieldLabel)
-                tileRefs[cat.id] = Triple(tile, yieldLabel, cat)
-                row.addView(tile, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
-                    if (j == 0) rightMargin = UiTheme.dp(context, 4f) else leftMargin = UiTheme.dp(context, 4f)
-                })
+            )
+        }
+        filterScroll.addView(filterRow)
+        gridCard.addView(filterScroll)
+
+        // Sort so benched, lower-rarity, lowest-yield fodder appears first!
+        val visibleEligible = eligibleAll
+            .filter { rarityFilter == null || it.traits.rarity == rarityFilter }
+            .sortedWith(
+                compareBy<CatEntity> { it.traits.rarity.ordinal }
+                    .thenBy { it.inHabitat }
+                    .thenBy { it.traits.baseYieldPerMin }
+            )
+
+        if (visibleEligible.isEmpty()) {
+            gridCard.addView(
+                UiTheme.label(context, "No eligible cats in this filter.", 12f, p.textSecondary)
+                    .apply { layoutParams = UiTheme.marginTop(context, 10f) }
+            )
+        } else {
+            for (i in visibleEligible.indices step 2) {
+                val row = LinearLayout(context).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    layoutParams = UiTheme.marginTop(context, 8f)
+                }
+                for (j in 0..1) {
+                    val cat = visibleEligible.getOrNull(i + j)
+                    if (cat == null) {
+                        row.addView(LinearLayout(context), LinearLayout.LayoutParams(0, 1, 1f))
+                        continue
+                    }
+                    lateinit var yieldLabel: TextView
+                    val tile = LinearLayout(context).apply {
+                        orientation = LinearLayout.VERTICAL
+                        gravity = Gravity.CENTER_HORIZONTAL
+                        val pad = UiTheme.dp(context, 8f)
+                        setPadding(pad, pad, pad, pad)
+                        setOnClickListener {
+                            if (selectedForFusion.contains(cat.id)) {
+                                selectedForFusion.remove(cat.id)
+                            } else if (selectedForFusion.size < 3) {
+                                // Prevent accidental mismatch if a rarity is already locked in
+                                val lockedRarity = selectedForFusion.firstOrNull()?.let { fid ->
+                                    snap.cats.firstOrNull { it.id == fid }?.traits?.rarity
+                                }
+                                if (lockedRarity == null || cat.traits.rarity == lockedRarity) {
+                                    selectedForFusion.add(cat.id)
+                                } else {
+                                    selectedForFusion.clear()
+                                    selectedForFusion.add(cat.id)
+                                }
+                            }
+                            refreshFusionControls(snap, p)
+                        }
+                        setOnLongClickListener {
+                            Dialogs.showCatDetail(context, cat, controller, p)
+                            true
+                        }
+                    }
+                    tile.addView(CatCanvasView(context).apply {
+                        traits = cat.traits
+                        animateIdle = false
+                        layoutParams = LinearLayout.LayoutParams(UiTheme.dp(context, 54f), UiTheme.dp(context, 54f))
+                    })
+                    val benchTag = if (!cat.inHabitat) " [B]" else ""
+                    tile.addView(UiTheme.label(context, "${cat.traits.displayName}$benchTag", 11.5f, p.textPrimary, bold = true, singleLine = true))
+                    tile.addView(UiTheme.label(context, "${cat.traits.rarity.displayName} • ${cat.traits.pattern.displayName}", 10f, cat.traits.rarity.colorArgb, singleLine = true))
+                    yieldLabel = UiTheme.label(context, "+${cat.traits.baseYieldPerMin}/m", 10.5f, p.coin, tabular = true)
+                    tile.addView(yieldLabel)
+                    tileRefs[cat.id] = Triple(tile, yieldLabel, cat)
+                    row.addView(tile, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
+                        if (j == 0) rightMargin = UiTheme.dp(context, 4f) else leftMargin = UiTheme.dp(context, 4f)
+                    })
+                }
+                gridCard.addView(row)
             }
-            gridCard.addView(row)
         }
         content.addView(gridCard)
         refreshFusionControls(snap, p)
     }
 
+    private fun autoPickThree(snap: GameSnapshot) {
+        val eligible = snap.cats.filter { !it.isListed && !it.isSandbox && it.traits.rarity != Rarity.PRISMATIC }
+        val targetRarity = rarityFilter?.takeIf { r -> eligible.count { it.traits.rarity == r } >= 3 }
+            ?: Rarity.entries.firstOrNull { r -> r != Rarity.PRISMATIC && eligible.count { it.traits.rarity == r } >= 3 }
+            ?: return
+        val picks = eligible
+            .filter { it.traits.rarity == targetRarity }
+            .sortedWith(compareBy<CatEntity> { it.inHabitat }.thenBy { it.traits.baseYieldPerMin })
+            .take(3)
+        selectedForFusion.clear()
+        picks.forEach { selectedForFusion.add(it.id) }
+    }
+
     private fun refreshFusionControls(snap: GameSnapshot, p: Palette) {
         val catalysts = snap.commodities[CommodityType.FUSION_CATALYST] ?: 0L
         val selectedCats = selectedForFusion.mapNotNull { id -> snap.cats.firstOrNull { it.id == id } }
+        val lockedRarity = selectedCats.firstOrNull()?.traits?.rarity
         val sameRarity = selectedCats.size == 3 && selectedCats.map { it.traits.rarity }.toSet().size == 1
         val targetTier = if (sameRarity) selectedCats.first().traits.rarity.nextTier() else null
         val alchemists = snap.cats.count { !it.isListed && !it.isSandbox && it.inHabitat && it.traits.perk == PassivePerk.ALCHEMIST }
@@ -223,9 +366,68 @@ class ScoutFuseTab(
             GameMath.calculateFusionCost(selectedCats.first().traits.rarity, alchemists, useCatalyst && catalysts > 0L)
         } else 0L
 
+        // Update 3-slot visual altar + target tier preview
+        altarRow?.let { altar ->
+            altar.removeAllViews()
+            for (slotIdx in 0..2) {
+                val c = selectedCats.getOrNull(slotIdx)
+                val slotBox = LinearLayout(context).apply {
+                    orientation = LinearLayout.VERTICAL
+                    gravity = Gravity.CENTER
+                    val pad = UiTheme.dp(context, 6f)
+                    setPadding(pad, pad, pad, pad)
+                    background = UiTheme.roundedBg(
+                        if (c != null) UiTheme.withAlpha(c.traits.rarity.colorArgb, 38) else p.surfaceHigh,
+                        UiTheme.dp(context, 12f).toFloat(),
+                        if (c != null) c.traits.rarity.colorArgb else p.stroke,
+                        1
+                    )
+                    if (c != null) {
+                        setOnClickListener {
+                            selectedForFusion.remove(c.id)
+                            refreshFusionControls(snap, p)
+                        }
+                    }
+                }
+                if (c != null) {
+                    slotBox.addView(CatCanvasView(context).apply {
+                        traits = c.traits
+                        animateIdle = false
+                        layoutParams = LinearLayout.LayoutParams(UiTheme.dp(context, 38f), UiTheme.dp(context, 38f))
+                    })
+                    slotBox.addView(UiTheme.label(context, c.traits.displayName.substringBefore(" "), 9.5f, p.textPrimary, bold = true, singleLine = true))
+                } else {
+                    slotBox.addView(UiTheme.label(context, "?", 18f, p.textSecondary, bold = true))
+                    slotBox.addView(UiTheme.label(context, "Slot ${slotIdx + 1}", 9.5f, p.textSecondary))
+                }
+                altar.addView(slotBox, LinearLayout.LayoutParams(0, UiTheme.dp(context, 64f), 1f).apply {
+                    rightMargin = UiTheme.dp(context, 4f)
+                })
+            }
+            altar.addView(UiTheme.label(context, "→", 15f, p.textSecondary, bold = true).apply {
+                setPadding(UiTheme.dp(context, 2f), 0, UiTheme.dp(context, 4f), 0)
+            })
+            val outRar = lockedRarity?.nextTier()
+            val outBox = LinearLayout(context).apply {
+                orientation = LinearLayout.VERTICAL
+                gravity = Gravity.CENTER
+                val pad = UiTheme.dp(context, 6f)
+                setPadding(pad, pad, pad, pad)
+                background = UiTheme.roundedBg(
+                    if (outRar != null) UiTheme.withAlpha(outRar.colorArgb, 45) else p.surfaceHigh,
+                    UiTheme.dp(context, 12f).toFloat(),
+                    outRar?.colorArgb ?: p.stroke,
+                    1
+                )
+            }
+            outBox.addView(UiTheme.label(context, outRar?.displayName ?: "Tier+1", 11f, outRar?.colorArgb ?: p.textSecondary, bold = true, singleLine = true))
+            outBox.addView(UiTheme.label(context, if (cost > 0L) "${GameMath.formatCompact(cost)}c" else "Output", 9.5f, if (cost > 0L) p.coin else p.textSecondary, tabular = true))
+            altar.addView(outBox, LinearLayout.LayoutParams(0, UiTheme.dp(context, 64f), 1.15f))
+        }
+
         val statusTxt = when {
-            selectedCats.isEmpty() -> "Tap 3 cats below to select for fusion."
-            selectedCats.size < 3 -> "Selected ${selectedCats.size}/3 (${selectedCats.joinToString { it.traits.rarity.displayName }})"
+            selectedCats.isEmpty() -> "Tap Auto-Pick 3 or choose 3 matching cats below."
+            selectedCats.size < 3 -> "Selected ${selectedCats.size}/3 ${lockedRarity?.displayName ?: ""} — pick ${3 - selectedCats.size} more."
             !sameRarity -> "All 3 selected cats must share the same rarity!"
             targetTier == null -> "Prismatic cats cannot fuse higher."
             else -> "Ready → 1 ${targetTier.displayName} • Cost: ${GameMath.formatCoins(cost)}c"
@@ -263,6 +465,8 @@ class ScoutFuseTab(
         tileRefs.forEach { (id, triple) ->
             val (tile, yieldTv, cat) = triple
             val isSel = selectedForFusion.contains(id)
+            val dim = lockedRarity != null && cat.traits.rarity != lockedRarity && !isSel
+            tile.alpha = if (dim) 0.42f else 1f
             tile.background = UiTheme.rippleBg(
                 if (isSel) UiTheme.withAlpha(cat.traits.rarity.colorArgb, 48) else p.surfaceHigh,
                 UiTheme.dp(context, 14f).toFloat(),

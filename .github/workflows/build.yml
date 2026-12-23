@@ -16,7 +16,7 @@ concurrency:
 
 jobs:
   build:
-    name: Test & Build APKs
+    name: Test & Build User + Playtest APKs
     runs-on: ubuntu-latest
 
     steps:
@@ -45,28 +45,30 @@ jobs:
           fi
 
       - name: Run unit tests
-        run: ./gradlew testDebugUnitTest --stacktrace
+        run: ./gradlew testUserDebugUnitTest testPlaytesterDebugUnitTest --stacktrace
 
-      - name: Build Debug & Shrunk Release APKs
+      - name: Build User & Playtester APKs
         env:
           KEYSTORE_PASSWORD: ${{ secrets.RELEASE_KEYSTORE_PASSWORD }}
           KEY_ALIAS: ${{ secrets.RELEASE_KEY_ALIAS }}
           KEY_PASSWORD: ${{ secrets.RELEASE_KEY_PASSWORD }}
-        run: ./gradlew assembleDebug assembleRelease --stacktrace
+        run: ./gradlew assembleUserDebug assembleUserRelease assemblePlaytesterDebug assemblePlaytesterRelease --stacktrace
 
       - name: Inspect APK sizes, signing cert & SHA-256 checksums
         run: |
           mkdir -p dist
-          cp app/build/outputs/apk/debug/app-debug.apk dist/SeedPaw-debug.apk
-          cp app/build/outputs/apk/release/app-release.apk dist/SeedPaw-release.apk
+          cp app/build/outputs/apk/user/debug/app-user-debug.apk dist/SeedPaw-user-debug.apk
+          cp app/build/outputs/apk/user/release/app-user-release.apk dist/SeedPaw-user-release.apk
+          cp app/build/outputs/apk/playtester/debug/app-playtester-debug.apk dist/SeedPaw-playtester-debug.apk
+          cp app/build/outputs/apk/playtester/release/app-playtester-release.apk dist/SeedPaw-playtester-release.apk
           (cd dist && sha256sum *.apk > SHA256SUMS.txt)
           ls -lh dist/
           APKSIGNER=$(find "$ANDROID_HOME/build-tools" -name apksigner | sort -V | tail -n 1 || true)
           if [ -n "$APKSIGNER" ]; then
-            echo "=== Release APK signing certificate ==="
-            "$APKSIGNER" verify --print-certs dist/SeedPaw-release.apk
+            echo "=== User Release APK signing certificate ==="
+            "$APKSIGNER" verify --print-certs dist/SeedPaw-user-release.apk
           else
-            keytool -printcert -jarfile dist/SeedPaw-release.apk || true
+            keytool -printcert -jarfile dist/SeedPaw-user-release.apk || true
           fi
           echo "### APK Build Summary" >> "$GITHUB_STEP_SUMMARY"
           echo "| Artifact | Size |" >> "$GITHUB_STEP_SUMMARY"
@@ -79,26 +81,28 @@ jobs:
           cat dist/SHA256SUMS.txt >> "$GITHUB_STEP_SUMMARY"
           echo "\`\`\`" >> "$GITHUB_STEP_SUMMARY"
 
-      - name: Upload Release APK (R8 shrunk, signed)
+      - name: Upload User Release APK
         uses: actions/upload-artifact@v7
         with:
-          name: SeedPaw-release-apk
+          name: SeedPaw-user-release-apk
           path: |
-            dist/SeedPaw-release.apk
+            dist/SeedPaw-user-release.apk
             dist/SHA256SUMS.txt
           retention-days: 30
 
-      - name: Upload Debug APK
+      - name: Upload Playtester Release APK
         uses: actions/upload-artifact@v7
         with:
-          name: SeedPaw-debug-apk
-          path: dist/SeedPaw-debug.apk
-          retention-days: 14
+          name: SeedPaw-playtester-release-apk
+          path: |
+            dist/SeedPaw-playtester-release.apk
+            dist/SHA256SUMS.txt
+          retention-days: 30
 
       - name: Upload unit test report
         if: always()
         uses: actions/upload-artifact@v7
         with:
           name: unit-test-report
-          path: app/build/reports/tests/testDebugUnitTest/
+          path: app/build/reports/tests/testUserDebugUnitTest/
           retention-days: 14

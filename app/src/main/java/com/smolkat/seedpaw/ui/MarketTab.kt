@@ -5,6 +5,7 @@ import android.view.Gravity
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
+import com.smolkat.seedpaw.EditionConfig
 import com.smolkat.seedpaw.core.CommodityType
 import com.smolkat.seedpaw.core.GameMath
 import com.smolkat.seedpaw.core.GameSnapshot
@@ -231,7 +232,11 @@ class MarketTab(
     }
 
     private fun bindDynamicValues(snap: GameSnapshot, p: Palette) {
-        tickHeaderTv?.text = "Tick #${snap.marketTick} • Fee ${GameMath.formatBps(snap.effectiveTaxBps)} burned • 3 AI Bot Archetypes active"
+        tickHeaderTv?.text = if (EditionConfig.IS_PLAYTESTER) {
+            "Tick #${snap.marketTick} • Fee ${GameMath.formatBps(snap.effectiveTaxBps)} burned • 3 AI Bot Archetypes active"
+        } else {
+            "Live Exchange • Fee ${GameMath.formatBps(snap.effectiveTaxBps)}"
+        }
 
         if (subTab == SubTab.COMMODITIES) {
             CommodityType.entries.forEach { ct ->
@@ -288,7 +293,8 @@ class MarketTab(
 
         feedCardView?.let { feedCard ->
             feedCard.removeAllViews()
-            feedCard.addView(UiTheme.label(context, "SIMULATED EXCHANGE TAPE", 10.5f, p.textSecondary, bold = true))
+            val feedTitle = if (EditionConfig.IS_PLAYTESTER) "SIMULATED EXCHANGE TAPE" else "RECENT MARKET TRADES"
+            feedCard.addView(UiTheme.label(context, feedTitle, 10.5f, p.textSecondary, bold = true))
             snap.recentEvents.take(6).forEach { ev ->
                 val row = LinearLayout(context).apply {
                     orientation = LinearLayout.HORIZONTAL

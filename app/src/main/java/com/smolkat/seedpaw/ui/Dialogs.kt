@@ -9,14 +9,18 @@ import android.text.TextWatcher
 import android.view.Gravity
 import android.widget.EditText
 import android.widget.LinearLayout
+import android.widget.ProgressBar
 import android.widget.TextView
 import android.widget.Toast
+import com.smolkat.seedpaw.EditionConfig
 import com.smolkat.seedpaw.core.CatEntity
 import com.smolkat.seedpaw.core.CatGenerator
 import com.smolkat.seedpaw.core.CoatPattern
 import com.smolkat.seedpaw.core.CommodityType
 import com.smolkat.seedpaw.core.GameMath
+import com.smolkat.seedpaw.core.GameSnapshot
 import com.smolkat.seedpaw.core.MarketEngine
+import com.smolkat.seedpaw.core.Milestone
 import com.smolkat.seedpaw.core.MintedCatOutcome
 import com.smolkat.seedpaw.core.OrderSide
 import com.smolkat.seedpaw.core.Rarity
@@ -88,12 +92,100 @@ object Dialogs {
 
         val dialog = UiTheme.themedDialog(context, p, root, closeText = "Awesome!")
         root.addView(
-            UiTheme.pillButton(context, "Inspect Seed & Market", p.surfaceHigh, p.accent, p.stroke, 12f) {
+            UiTheme.pillButton(context, "Inspect & Trade", p.surfaceHigh, p.accent, p.stroke, 12f) {
                 dialog.dismiss()
                 showCatDetail(context, cat, controller, p)
             }.apply { layoutParams = UiTheme.marginTop(context, 12f) }
         )
         dialog.show()
+    }
+
+    fun showMilestonesModal(context: Context, controller: GameController, p: Palette) {
+        val root = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
+        val dialog = UiTheme.themedDialog(context, p, root, closeText = "Close")
+
+        fun populate(snap: GameSnapshot) {
+            root.removeAllViews()
+            root.addView(UiTheme.label(context, "SANCTUARY MILESTONES", 18f, p.textPrimary, bold = true))
+            root.addView(
+                UiTheme.label(
+                    context,
+                    "${snap.claimedMilestones.size} / ${Milestone.entries.size} completed • Earn Coins, Shards, Baits & Catalysts",
+                    12f, p.textSecondary
+                )
+            )
+            Milestone.entries.forEach { m ->
+                val claimed = snap.claimedMilestones.contains(m)
+                val progress = milestoneProgress(snap, m)
+                val ready = !claimed && progress >= m.target
+                val card = UiTheme.card(context, p, 14f, high = true).apply { layoutParams = UiTheme.marginTop(context, 8f) }
+                val top = LinearLayout(context).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    gravity = Gravity.CENTER_VERTICAL
+                }
+                val info = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
+                info.addView(UiTheme.label(context, m.title, 13f, if (claimed) p.positive else p.textPrimary, bold = true))
+                info.addView(UiTheme.label(context, m.desc, 11f, p.textSecondary))
+                val rewardStr = buildString {
+                    append("+${GameMath.formatCompact(m.rewardCoins)}c")
+                    if (m.rewardShards > 0) append(" +${m.rewardShards}s")
+                    if (m.rewardBait > 0) append(" +${m.rewardBait} Bait")
+                    if (m.rewardCatalysts > 0) append(" +${m.rewardCatalysts} Cat")
+                }
+                info.addView(UiTheme.label(context, "Reward: $rewardStr", 10.5f, p.coin, bold = true, tabular = true))
+                top.addView(info, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+
+                when {
+                    claimed -> top.addView(UiTheme.label(context, "DONE ✓", 11f, p.positive, bold = true))
+                    ready -> top.addView(UiTheme.pillButton(context, "Claim", p.positive, 0xFF0A1412.toInt(), sizeSp = 11f) {
+                        controller.claimMilestone(m) {
+                            UiTheme.celebrateHaptic(root)
+                            populate(controller.snapshot)
+                        }
+                    })
+                    else -> top.addView(UiTheme.label(context, "${progress.coerceAtMost(m.target)}/${m.target}", 11.5f, p.textSecondary, bold = true, tabular = true))
+                }
+                card.addView(top)
+                card.addView(ProgressBar(context, null, android.R.attr.progressBarStyleHorizontal).apply {
+                    this.max = m.target
+                    this.progress = progress.coerceIn(0, m.target)
+                    progressTintList = android.content.res.ColorStateList.valueOf(if (claimed || ready) p.positive else p.accent)
+                    progressBackgroundTintList = android.content.res.ColorStateList.valueOf(p.surface)
+                    layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, UiTheme.dp(context, 6f)).apply {
+                        topMargin = UiTheme.dp(context, 6f)
+                    }
+                })
+                root.addView(card)
+            }
+        }
+        populate(controller.snapshot)
+        dialog.show()
+    }
+
+    fun milestoneProgress(snap: GameSnapshot, m: Milestone): Int = when (m) {
+        Milestone.CATDEX_5, Milestone.CATDEX_12, Milestone.CATDEX_24, Milestone.CATDEX_36 -> snap.catdexStamps.size
+        Milestone.FUSE_1, Milestone.FUSE_5, Milestone.FUSE_15 -> snap.metrics.totalFusions
+        Milestone.TRADE_3, Milestone.TRADE_15 -> snap.totalTrades
+        Milestone.TOYS_3, Milestone.TOYS_5 -> snap.ownedToys.size
+        Milestone.OWN_PRISMATIC -> if (snap.cats.any { !it.isSandbox && it.traits.rarity == Rarity.PRISMATIC }) 1 else 0
+    }
+
+    fun showHowToPlayModal(context: Context, p: Palette) {
+        val root = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
+        root.addView(UiTheme.label(context, "HOW TO PLAY SEEDPAW", 18f, p.textPrimary, bold = true))
+        val tips = listOf(
+            "1. Cozy Habitat & Purr Hearts" to "Active cats earn Coins every minute. Tap cats in the room when Purr Hearts (♥) are charged for bonus Coins & Bait!",
+            "2. Harmony & Food Bowls" to "Keep Food Bowls full (+25% yield) and place cats with different coat patterns for up to +20% Harmony Bonus. Trigger Catnip Rush for 2× Coins!",
+            "3. Scout & Sanctuary Fusion" to "Scout new cats with Coins or Bait. Use Auto-Pick 3 on the Scout tab to fuse 3 matching cats into a higher rarity.",
+            "4. Live Exchange & Catdex" to "Trade Bait, Shards & Catalysts, or fulfill Collector Bounties. Catdex stamps grant permanent +1.5% yield even after trading or fusing!"
+        )
+        tips.forEach { (title, body) ->
+            val c = UiTheme.card(context, p, 12f, high = true).apply { layoutParams = UiTheme.marginTop(context, 8f) }
+            c.addView(UiTheme.label(context, title, 13f, p.accent, bold = true))
+            c.addView(UiTheme.label(context, body, 11.5f, p.textSecondary).apply { layoutParams = UiTheme.marginTop(context, 2f) })
+            root.addView(c)
+        }
+        UiTheme.themedDialog(context, p, root, closeText = "Got It").show()
     }
 
     fun showCatDetail(context: Context, cat: CatEntity, controller: GameController, p: Palette) {
@@ -134,28 +226,17 @@ object Dialogs {
         header.addView(meta, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
         root.addView(header)
 
-        // Canonical Seed Box (tap to copy)
-        val seedCard = UiTheme.card(context, p, 12f, high = true).apply {
-            layoutParams = UiTheme.marginTop(context, 12f)
-            setOnClickListener {
-                val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                cm.setPrimaryClip(ClipData.newPlainText("cat_seed", traits.canonicalSeed))
-                Toast.makeText(context, "Copied seed", Toast.LENGTH_SHORT).show()
-            }
-        }
-        seedCard.addView(UiTheme.label(context, "VERIFIABLE SEED (TAP TO COPY)", 10f, p.textSecondary, bold = true))
-        seedCard.addView(UiTheme.label(context, traits.canonicalSeed, 12.5f, p.accent, bold = true, tabular = true))
-        root.addView(seedCard)
-
-        val stats = UiTheme.label(
-            context,
+        val statsText = if (EditionConfig.IS_PLAYTESTER) {
             "Ears: ${traits.earShape.displayName}  •  Tail: ${traits.tailType.displayName}  •  Build: ${traits.bodyBuild.displayName}\n" +
-                "Eyes: ${traits.eyeStyle.displayName}  •  Roll: ${traits.rarityRollBps}/10000  •  Origin: ${cat.origin}",
-            12f, p.textSecondary
-        ).apply {
-            layoutParams = UiTheme.marginTop(context, 10f)
+                "Eyes: ${traits.eyeStyle.displayName}  •  Roll: ${traits.rarityRollBps}/10000  •  Origin: ${cat.origin}"
+        } else {
+            "Ears: ${traits.earShape.displayName}  •  Tail: ${traits.tailType.displayName}  •  Build: ${traits.bodyBuild.displayName}\n" +
+                "Eyes: ${traits.eyeStyle.displayName}  •  Met via: ${cat.origin}"
         }
-        root.addView(stats)
+        root.addView(
+            UiTheme.label(context, statsText, 12f, p.textSecondary)
+                .apply { layoutParams = UiTheme.marginTop(context, 10f) }
+        )
 
         val dialog = UiTheme.themedDialog(context, p, root, closeText = "Close")
 
@@ -208,7 +289,7 @@ object Dialogs {
             })
 
             priceRow.addView(priceInput, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
-            priceRow.addView(UiTheme.pillButton(context, "List Seed", p.accent, 0xFF100F1B.toInt()) {
+            priceRow.addView(UiTheme.pillButton(context, "List on Market", p.accent, 0xFF100F1B.toInt()) {
                 val price = priceInput.text.toString().toLongOrNull() ?: fairVal
                 controller.listCat(cat.id, price) { dialog.dismiss() }
             }.apply {
@@ -234,10 +315,24 @@ object Dialogs {
                 }.apply { layoutParams = UiTheme.marginTop(context, 10f) })
             }
         } else {
-            root.addView(UiTheme.label(context, "Currently listed on the Cat Seed Market.", 12f, p.warning, bold = true).apply {
+            root.addView(UiTheme.label(context, "Currently listed on the Cat Market.", 12f, p.warning, bold = true).apply {
                 layoutParams = UiTheme.marginTop(context, 10f)
             })
         }
+
+        // Seed box: prominent for Playtesters, tidy share-code pill for End-Users
+        val seedLabel = if (EditionConfig.IS_PLAYTESTER) "VERIFIABLE SEED (TAP TO COPY)" else "CAT SHARE CODE (TAP TO COPY)"
+        val seedCard = UiTheme.card(context, p, 12f, high = true).apply {
+            layoutParams = UiTheme.marginTop(context, 12f)
+            setOnClickListener {
+                val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                cm.setPrimaryClip(ClipData.newPlainText("cat_seed", traits.canonicalSeed))
+                Toast.makeText(context, "Copied share code", Toast.LENGTH_SHORT).show()
+            }
+        }
+        seedCard.addView(UiTheme.label(context, seedLabel, 10f, p.textSecondary, bold = true))
+        seedCard.addView(UiTheme.label(context, traits.canonicalSeed, 11.5f, p.accent, bold = true, tabular = true))
+        root.addView(seedCard)
 
         dialog.show()
     }
@@ -268,8 +363,22 @@ object Dialogs {
             layoutParams = UiTheme.marginTop(context, 10f)
         }
 
-        lateinit var priceInput: EditText
-        lateinit var qtyInput: EditText
+        val priceInput = EditText(context).apply {
+            inputType = InputType.TYPE_CLASS_NUMBER
+            setText(refPrice.toString())
+            setTextColor(p.textPrimary)
+            background = UiTheme.roundedBg(p.surfaceHigh, UiTheme.dp(context, 10f).toFloat(), p.stroke, 1)
+            val pad = UiTheme.dp(context, 10f)
+            setPadding(pad, pad, pad, pad)
+        }
+        val qtyInput = EditText(context).apply {
+            inputType = InputType.TYPE_CLASS_NUMBER
+            setText("1")
+            setTextColor(p.textPrimary)
+            background = UiTheme.roundedBg(p.surfaceHigh, UiTheme.dp(context, 10f).toFloat(), p.stroke, 1)
+            val pad = UiTheme.dp(context, 10f)
+            setPadding(pad, pad, pad, pad)
+        }
 
         fun updatePreview() {
             val pr = priceInput.text.toString().toLongOrNull()?.coerceIn(commodity.minPrice, commodity.maxPrice) ?: 0L
@@ -302,24 +411,6 @@ object Dialogs {
             updatePreview()
         }
 
-        root.addView(UiTheme.label(context, "Limit Price (Coins)", 11.5f, p.textSecondary).apply { layoutParams = UiTheme.marginTop(context, 12f) })
-        priceInput = EditText(context).apply {
-            inputType = InputType.TYPE_CLASS_NUMBER
-            setText(refPrice.toString())
-            setTextColor(p.textPrimary)
-            background = UiTheme.roundedBg(p.surfaceHigh, UiTheme.dp(context, 10f).toFloat(), p.stroke, 1)
-            val pad = UiTheme.dp(context, 10f)
-            setPadding(pad, pad, pad, pad)
-        }
-        root.addView(UiTheme.label(context, "Quantity (owned: ${snap.commodities[commodity] ?: 0L})", 11.5f, p.textSecondary).apply { layoutParams = UiTheme.marginTop(context, 10f) })
-        qtyInput = EditText(context).apply {
-            inputType = InputType.TYPE_CLASS_NUMBER
-            setText("1")
-            setTextColor(p.textPrimary)
-            background = UiTheme.roundedBg(p.surfaceHigh, UiTheme.dp(context, 10f).toFloat(), p.stroke, 1)
-            val pad = UiTheme.dp(context, 10f)
-            setPadding(pad, pad, pad, pad)
-        }
         val watcher = object : TextWatcher {
             override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
             override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) = Unit
@@ -327,11 +418,6 @@ object Dialogs {
         }
         priceInput.addTextChangedListener(watcher)
         qtyInput.addTextChangedListener(watcher)
-
-        // Rebuild order: put sideRow above inputs cleanly
-        root.removeAllViews()
-        root.addView(UiTheme.label(context, "Trade ${commodity.displayName}", 18f, p.textPrimary, bold = true))
-        root.addView(UiTheme.label(context, "Ref price: ${GameMath.formatCoins(refPrice)} Coins • Tax ${GameMath.formatBps(snap.effectiveTaxBps)}", 12f, p.textSecondary, tabular = true))
 
         buyChip = UiTheme.chip(context, "BUY BID", side == OrderSide.BUY, p, p.positive) {
             side = OrderSide.BUY; refreshChips()
@@ -423,7 +509,7 @@ object Dialogs {
 
         val minYieldInput = EditText(context).apply {
             inputType = InputType.TYPE_CLASS_NUMBER
-            setText("18")
+            setText("28")
             setTextColor(p.textPrimary)
             hint = "Min Coins/min"
             background = UiTheme.roundedBg(p.surfaceHigh, UiTheme.dp(context, 10f).toFloat(), p.stroke, 1)
@@ -434,7 +520,7 @@ object Dialogs {
 
         val offerInput = EditText(context).apply {
             inputType = InputType.TYPE_CLASS_NUMBER
-            setText("850")
+            setText("2400")
             setTextColor(p.textPrimary)
             hint = "Offer Coins"
             background = UiTheme.roundedBg(p.surfaceHigh, UiTheme.dp(context, 10f).toFloat(), p.stroke, 1)
@@ -455,8 +541,9 @@ object Dialogs {
     fun showThemePicker(context: Context, controller: GameController, p: Palette) {
         val current = controller.snapshot.themeMode
         val root = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
-        root.addView(UiTheme.label(context, "Appearance & Tools", 18f, p.textPrimary, bold = true))
-        root.addView(UiTheme.label(context, "Choose a palette or open seed/economy utilities", 12f, p.textSecondary))
+        val title = if (EditionConfig.IS_PLAYTESTER) "Appearance & QA Tools" else "Settings & Guide"
+        root.addView(UiTheme.label(context, title, 18f, p.textPrimary, bold = true))
+        root.addView(UiTheme.label(context, "Choose a theme palette", 12f, p.textSecondary))
 
         val dialog = UiTheme.themedDialog(context, p, root, closeText = "Close")
         ThemeMode.entries.forEach { mode ->
@@ -470,18 +557,32 @@ object Dialogs {
         }
         root.addView(UiTheme.divider(context, p))
         root.addView(
-            UiTheme.pillButton(context, "Inspect CAT-V1 Seed", p.surfaceHigh, p.textPrimary, p.stroke, 12f) {
+            UiTheme.pillButton(context, "Milestones & Rewards", p.surfaceHigh, p.coin, p.stroke, 12f) {
                 dialog.dismiss()
-                val example = controller.snapshot.cats.firstOrNull()?.canonicalSeed ?: "CAT-V1-8F3A91C044E2B719-3D4A"
-                showSeedInspector(context, example, controller, p, allowImport = false)
+                showMilestonesModal(context, controller, p)
             }.apply { layoutParams = UiTheme.marginTop(context, 4f) }
         )
         root.addView(
-            UiTheme.pillButton(context, "Open Economy Lab (Debug)", p.accentSoft, p.accent, UiTheme.withAlpha(p.accent, 140), 12f) {
+            UiTheme.pillButton(context, "How to Play", p.surfaceHigh, p.textPrimary, p.stroke, 12f) {
                 dialog.dismiss()
-                SandboxDrawer.show(context, controller, p)
+                showHowToPlayModal(context, p)
             }.apply { layoutParams = UiTheme.marginTop(context, 8f) }
         )
+        if (EditionConfig.IS_PLAYTESTER) {
+            root.addView(
+                UiTheme.pillButton(context, "Inspect CAT-V1 Seed", p.surfaceHigh, p.textPrimary, p.stroke, 12f) {
+                    dialog.dismiss()
+                    val example = controller.snapshot.cats.firstOrNull()?.canonicalSeed ?: "CAT-V1-8F3A91C044E2B719-3D4A"
+                    showSeedInspector(context, example, controller, p, allowImport = false)
+                }.apply { layoutParams = UiTheme.marginTop(context, 8f) }
+            )
+            root.addView(
+                UiTheme.pillButton(context, "Open Playtester Toolkit", p.accentSoft, p.accent, UiTheme.withAlpha(p.accent, 140), 12f) {
+                    dialog.dismiss()
+                    SandboxDrawer.show(context, controller, p)
+                }.apply { layoutParams = UiTheme.marginTop(context, 8f) }
+            )
+        }
         dialog.show()
     }
 
@@ -539,7 +640,7 @@ object Dialogs {
         )
 
         val dialog = UiTheme.themedDialog(context, p, root, closeText = "Close")
-        if (allowImport) {
+        if (allowImport && EditionConfig.IS_PLAYTESTER) {
             btnRow.addView(UiTheme.pillButton(context, "Sandbox Clone", p.accent, 0xFF100F1B.toInt()) {
                 controller.importSeedSandbox(input.text.toString()) { dialog.dismiss() }
             }, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply { leftMargin = UiTheme.dp(context, 6f) })

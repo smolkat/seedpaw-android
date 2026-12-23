@@ -36,6 +36,7 @@ class HabitatCanvasView(context: Context) : View(context) {
     var visitingCats: List<CatEntity> = emptyList()
     var activeFood: FoodTier? = null
     var ownedToys: Set<ToyItem> = emptySet()
+    var partyActive: Boolean = false
 
     var onCatPetted: ((CatEntity) -> Unit)? = null
     var onCatDoubleTapped: ((CatEntity) -> Unit)? = null
@@ -328,11 +329,21 @@ class HabitatCanvasView(context: Context) : View(context) {
             )
         }
 
-        // Floating ambient coin mote (only if at least 1 active cat)
+        // Floating ambient coin mote (or colorful Catnip Rush confetti sparkles!)
         if (showCats.isNotEmpty()) {
             val moteCycle = (timeSec * 0.35f) % 1f
             paint.color = UiTheme.withAlpha(p.coin, ((1f - moteCycle) * 180).toInt())
             canvas.drawCircle(w * 0.50f + sin(moteCycle * 6.28f) * 18f, h * (0.45f - moteCycle * 0.22f), 5f, paint)
+        }
+        if (partyActive) {
+            val partyColors = intArrayOf(0xFFF472B6.toInt(), 0xFF34D399.toInt(), 0xFFFBBF24.toInt(), 0xFF38BDF8.toInt())
+            for (i in 0 until 8) {
+                val c = ((timeSec * 0.65f + i * 0.125f) % 1f)
+                val sx = w * (0.10f + 0.11f * i) + sin(timeSec * 3f + i) * 12f
+                val sy = h * (0.12f + c * 0.72f)
+                paint.color = UiTheme.withAlpha(partyColors[i % partyColors.size], ((1f - c) * 200).toInt())
+                canvas.drawCircle(sx, sy, 4.5f, paint)
+            }
         }
 
         canvas.restore()

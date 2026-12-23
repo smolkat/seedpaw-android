@@ -7,16 +7,16 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: 'Release tag (e.g. v1.0.0)'
+        description: 'Release tag (e.g. v1.2.0)'
         required: true
-        default: 'v1.0.0'
+        default: 'v1.2.0'
 
 permissions:
   contents: write
 
 jobs:
   release:
-    name: Build & Publish Release APK
+    name: Build & Publish User + Playtester APKs
     runs-on: ubuntu-latest
 
     steps:
@@ -45,20 +45,21 @@ jobs:
           fi
 
       - name: Run unit tests
-        run: ./gradlew testDebugUnitTest --stacktrace
+        run: ./gradlew testUserDebugUnitTest testPlaytesterDebugUnitTest --stacktrace
 
-      - name: Build R8-shrunk Release APK
+      - name: Build R8-shrunk User & Playtester Release APKs
         env:
           KEYSTORE_PASSWORD: ${{ secrets.RELEASE_KEYSTORE_PASSWORD }}
           KEY_ALIAS: ${{ secrets.RELEASE_KEY_ALIAS }}
           KEY_PASSWORD: ${{ secrets.RELEASE_KEY_PASSWORD }}
-        run: ./gradlew assembleRelease --stacktrace
+        run: ./gradlew assembleUserRelease assemblePlaytesterRelease --stacktrace
 
       - name: Package release assets
         run: |
           TAG="${{ github.event.inputs.tag || github.ref_name }}"
           mkdir -p release-dist
-          cp app/build/outputs/apk/release/app-release.apk "release-dist/SeedPaw-${TAG}.apk"
+          cp app/build/outputs/apk/user/release/app-user-release.apk "release-dist/SeedPaw-${TAG}.apk"
+          cp app/build/outputs/apk/playtester/release/app-playtester-release.apk "release-dist/SeedPaw-Playtest-${TAG}.apk"
           (cd release-dist && sha256sum *.apk > SHA256SUMS.txt)
           ls -lh release-dist/
 

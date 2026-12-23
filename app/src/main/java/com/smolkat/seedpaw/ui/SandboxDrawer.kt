@@ -3,20 +3,25 @@ package com.smolkat.seedpaw.ui
 import android.content.Context
 import android.view.Gravity
 import android.widget.LinearLayout
+import com.smolkat.seedpaw.EditionConfig
 import com.smolkat.seedpaw.core.GameMath
+import com.smolkat.seedpaw.core.GamePhasePreset
 import com.smolkat.seedpaw.core.GameSnapshot
 import com.smolkat.seedpaw.core.LedgerEntry
+import com.smolkat.seedpaw.core.Rarity
 import com.smolkat.seedpaw.data.GameController
 
 /**
- * Toggleable "Economy Sandbox" Developer Debug Drawer:
- * - Lazy-loads full ledger audit & faucet/sink telemetry off the UI thread
- * - Inspect raw seed breakdown (CRC-16 validator + Sandbox Clone import)
- * - Fast-forward simulated market ticks (+1h / +24h)
- * - Inject liquidity shocks (Bull Surge, Crash, +10k Coins)
+ * Playtester Toolkit Drawer (active only in the `playtester` build flavor, stripped from `user` APK by R8):
+ * - 1-tap Phase Presets (Early / Mid / Late / End Game)
+ * - Mint any exact Rarity cat to test Fusion / Market / Visuals
+ * - Simulate Offline Time Warp (+15m / +2h / +24h Away)
+ * - Fast-forward Market ticks (+1h / +24h) & inject liquidity shocks
+ * - Full Ledger Audit & Faucet-vs-Sink inflation telemetry
  */
 object SandboxDrawer {
     fun show(context: Context, controller: GameController, p: Palette) {
+        if (!EditionConfig.IS_PLAYTESTER) return
         controller.loadSandboxAudit { snap, ledgerEntries ->
             showWithAudit(context, controller, snap, ledgerEntries, p)
         }
@@ -35,43 +40,76 @@ object SandboxDrawer {
         val root = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
         }
-        root.addView(UiTheme.label(context, "ECONOMY SANDBOX", 17f, p.accent, bold = true))
-        root.addView(UiTheme.label(context, "Solo Debug & Inflation Telemetry", 12f, p.textSecondary))
-
-        // Mathematical Ledger Integrity Card
-        val auditCard = UiTheme.card(context, p, 14f, high = true).apply { layoutParams = UiTheme.marginTop(context, 10f) }
-        val statusColor = if (audit.isBalanced) p.positive else p.negative
-        auditCard.addView(UiTheme.label(context, if (audit.isBalanced) "✓ LEDGER AUDIT BALANCED" else "✗ LEDGER MISMATCH", 11.5f, statusColor, bold = true))
-        auditCard.addView(
-            UiTheme.label(
-                context,
-                "Entries: ${audit.entryCount}\n" +
-                    "Coins Σ: ${GameMath.formatCoins(audit.ledgerCoinSum)}  /  Wallet: ${GameMath.formatCoins(audit.actualCoins)}\n" +
-                    "Shards Σ: ${audit.ledgerShardSum}  /  Wallet: ${audit.actualShards}",
-                11.5f, p.textPrimary, tabular = true
-            )
-        )
-        root.addView(auditCard)
-
-        // Faucet vs Sink Inflation Metrics
-        val metricCard = UiTheme.card(context, p, 14f, high = true).apply { layoutParams = UiTheme.marginTop(context, 10f) }
-        metricCard.addView(UiTheme.label(context, "FAUCET VS SINK METRICS", 10.5f, p.textSecondary, bold = true))
-        metricCard.addView(
-            UiTheme.label(
-                context,
-                "Faucets Created: +${GameMath.formatCoins(m.totalFaucetCoins)}c\n" +
-                    "Sinks Burned: -${GameMath.formatCoins(m.totalSinkCoins)}c (ratio ${GameMath.formatBps(m.sinkRatioBps.toLong())})\n" +
-                    "2.5% Tax Burned: ${GameMath.formatCoins(m.totalTaxBurned)}c\n" +
-                    "Net Money Supply: ${GameMath.formatCoins(m.netCoinsCreated)}c\n" +
-                    "Sanctuary Fusions: ${m.totalFusions} (${m.totalCatsBurned} cats burned)",
-                12f, p.textPrimary, tabular = true
-            )
-        )
-        root.addView(metricCard)
+        root.addView(UiTheme.label(context, "PLAYTESTER TOOLKIT", 17f, p.accent, bold = true))
+        root.addView(UiTheme.label(context, "Phase Jumpers, Economy Shocks & Ledger Telemetry", 12f, p.textSecondary))
 
         val dialog = UiTheme.themedDialog(context, p, root, closeText = "Close")
 
-        // Fast-forward Market Simulation Controls
+        // 1. Game Phase Presets (Early / Mid / Late / End Game)
+        root.addView(UiTheme.label(context, "JUMP TO GAME PHASE", 10.5f, p.textSecondary, bold = true).apply { layoutParams = UiTheme.marginTop(context, 12f) })
+        val presets = GamePhasePreset.entries
+        for (i in presets.indices step 2) {
+            val row = LinearLayout(context).apply {
+                orientation = LinearLayout.HORIZONTAL
+                layoutParams = UiTheme.marginTop(context, 6f)
+            }
+            for (j in 0..1) {
+                val pr = presets[i + j]
+                row.addView(
+                    UiTheme.pillButton(context, pr.label, p.surfaceHigh, p.accent, UiTheme.withAlpha(p.accent, 140), 11.5f) {
+                        controller.applyPhasePreset(pr)
+                        dialog.dismiss()
+                    },
+                    LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
+                        if (j == 0) rightMargin = UiTheme.dp(context, 4f) else leftMargin = UiTheme.dp(context, 4f)
+                    }
+                )
+            }
+            root.addView(row)
+        }
+
+        // 2. Quick Mint Any Rarity
+        root.addView(UiTheme.label(context, "MINT EXACT RARITY CAT", 10.5f, p.textSecondary, bold = true).apply { layoutParams = UiTheme.marginTop(context, 12f) })
+        val rarities = Rarity.entries
+        for (i in rarities.indices step 3) {
+            val row = LinearLayout(context).apply {
+                orientation = LinearLayout.HORIZONTAL
+                layoutParams = UiTheme.marginTop(context, 6f)
+            }
+            for (j in 0..2) {
+                val r = rarities[i + j]
+                row.addView(
+                    UiTheme.pillButton(context, r.displayName.take(5), p.surfaceHigh, r.colorArgb, r.colorArgb, 11f) {
+                        controller.mintRarityPlaytest(r)
+                        dialog.dismiss()
+                    },
+                    LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
+                        if (j > 0) leftMargin = UiTheme.dp(context, 4f)
+                    }
+                )
+            }
+            root.addView(row)
+        }
+
+        // 3. Offline Progression & Market Time Warps
+        root.addView(UiTheme.label(context, "SIMULATE OFFLINE AWAY", 10.5f, p.textSecondary, bold = true).apply { layoutParams = UiTheme.marginTop(context, 12f) })
+        val offRow = LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL
+            layoutParams = UiTheme.marginTop(context, 6f)
+        }
+        listOf("15m" to 15, "2h" to 120, "24h" to 1440).forEachIndexed { idx, (lbl, mins) ->
+            offRow.addView(
+                UiTheme.pillButton(context, "+$lbl Away", p.surfaceHigh, p.positive, p.stroke, 11f) {
+                    controller.simulateOfflineWarp(mins)
+                    dialog.dismiss()
+                },
+                LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
+                    if (idx > 0) leftMargin = UiTheme.dp(context, 4f)
+                }
+            )
+        }
+        root.addView(offRow)
+
         root.addView(UiTheme.label(context, "MARKET TIME WARP", 10.5f, p.textSecondary, bold = true).apply { layoutParams = UiTheme.marginTop(context, 12f) })
         val warpRow = LinearLayout(context).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -87,7 +125,7 @@ object SandboxDrawer {
         }, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply { leftMargin = UiTheme.dp(context, 4f) })
         root.addView(warpRow)
 
-        // Liquidity Shocks
+        // 4. Liquidity Shocks
         root.addView(UiTheme.label(context, "LIQUIDITY SHOCKS", 10.5f, p.textSecondary, bold = true).apply { layoutParams = UiTheme.marginTop(context, 12f) })
         val shockRow = LinearLayout(context).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -107,21 +145,49 @@ object SandboxDrawer {
             orientation = LinearLayout.HORIZONTAL
             layoutParams = UiTheme.marginTop(context, 6f)
         }
-        grantRow.addView(UiTheme.pillButton(context, "+10k Coins & +10 Shards", p.surfaceHigh, p.coin, p.stroke, 11.5f) {
-            controller.injectLiquidity(10_000L, 10L, "Injected +10k Coins / +10 Shards")
+        grantRow.addView(UiTheme.pillButton(context, "+50k Coins & +25 Shards", p.surfaceHigh, p.coin, p.stroke, 11.5f) {
+            controller.injectLiquidity(50_000L, 25L, "Injected +50k Coins / +25 Shards")
             dialog.dismiss()
         }, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
         root.addView(grantRow)
 
-        // Seed Breakdown Inspector Shortcut (Sandbox import enabled ONLY here in LAB)
         root.addView(UiTheme.pillButton(context, "Inspect / Import Sandbox Clone", p.surfaceHigh, p.textPrimary, p.stroke, 11.5f) {
             val example = snap.cats.firstOrNull()?.canonicalSeed ?: "CAT-V1-8F3A91C044E2B719-3D4A"
             dialog.dismiss()
             Dialogs.showSeedInspector(context, example, controller, p, allowImport = true)
         }.apply { layoutParams = UiTheme.marginTop(context, 10f) })
 
-        // Recent append-only Ledger log preview
-        val ledgerCard = UiTheme.card(context, p, 12f, high = true).apply { layoutParams = UiTheme.marginTop(context, 12f) }
+        // 5. Mathematical Ledger Integrity & Faucet vs Sink Telemetry
+        val auditCard = UiTheme.card(context, p, 14f, high = true).apply { layoutParams = UiTheme.marginTop(context, 12f) }
+        val statusColor = if (audit.isBalanced) p.positive else p.negative
+        auditCard.addView(UiTheme.label(context, if (audit.isBalanced) "✓ LEDGER AUDIT BALANCED" else "✗ LEDGER MISMATCH", 11.5f, statusColor, bold = true))
+        auditCard.addView(
+            UiTheme.label(
+                context,
+                "Entries: ${audit.entryCount}\n" +
+                    "Coins Σ: ${GameMath.formatCoins(audit.ledgerCoinSum)}  /  Wallet: ${GameMath.formatCoins(audit.actualCoins)}\n" +
+                    "Shards Σ: ${audit.ledgerShardSum}  /  Wallet: ${audit.actualShards}",
+                11.5f, p.textPrimary, tabular = true
+            )
+        )
+        root.addView(auditCard)
+
+        val metricCard = UiTheme.card(context, p, 14f, high = true).apply { layoutParams = UiTheme.marginTop(context, 10f) }
+        metricCard.addView(UiTheme.label(context, "FAUCET VS SINK METRICS", 10.5f, p.textSecondary, bold = true))
+        metricCard.addView(
+            UiTheme.label(
+                context,
+                "Faucets Created: +${GameMath.formatCoins(m.totalFaucetCoins)}c\n" +
+                    "Sinks Burned: -${GameMath.formatCoins(m.totalSinkCoins)}c (ratio ${GameMath.formatBps(m.sinkRatioBps.toLong())})\n" +
+                    "2.5% Tax Burned: ${GameMath.formatCoins(m.totalTaxBurned)}c\n" +
+                    "Net Money Supply: ${GameMath.formatCoins(m.netCoinsCreated)}c\n" +
+                    "Sanctuary Fusions: ${m.totalFusions} (${m.totalCatsBurned} cats burned)",
+                11.5f, p.textPrimary, tabular = true
+            )
+        )
+        root.addView(metricCard)
+
+        val ledgerCard = UiTheme.card(context, p, 12f, high = true).apply { layoutParams = UiTheme.marginTop(context, 10f) }
         ledgerCard.addView(UiTheme.label(context, "RECENT LEDGER ENTRIES", 10f, p.textSecondary, bold = true))
         ledgerEntries.forEach { e ->
             val r = LinearLayout(context).apply {

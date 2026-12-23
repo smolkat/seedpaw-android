@@ -14,8 +14,20 @@ android {
         applicationId = "com.smolkat.seedpaw"
         minSdk = 26
         targetSdk = 35
-        versionCode = 2
-        versionName = "1.1.0"
+        versionCode = 3
+        versionName = "1.2.0"
+    }
+
+    flavorDimensions += "edition"
+    productFlavors {
+        create("user") {
+            dimension = "edition"
+        }
+        create("playtester") {
+            dimension = "edition"
+            applicationIdSuffix = ".playtest"
+            versionNameSuffix = "-playtest"
+        }
     }
 
     androidResources {

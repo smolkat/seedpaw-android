@@ -200,4 +200,41 @@ class EconomyEngineTest {
         assertEquals(yieldOnlyActive, yieldWithOthers)
         assertEquals(0L, GameMath.calculateTotalYieldPerMin(listOf(benched, sandbox, listed), emptySet(), 0, false))
     }
+
+    @Test
+    fun phaseCostsScaleExponentiallyAcrossTiers() {
+        val fusionTiers = listOf(Rarity.COMMON, Rarity.UNCOMMON, Rarity.RARE, Rarity.EPIC, Rarity.MYTHIC)
+        for (i in 0 until fusionTiers.size - 1) {
+            val cur = fusionTiers[i].fusionCostCoins
+            val nxt = fusionTiers[i + 1].fusionCostCoins
+            assertTrue("Fusion cost must scale >= 3.5x", nxt * 10L >= cur * 35L)
+        }
+        val toys = ToyItem.entries
+        for (i in 0 until toys.size - 1) {
+            assertTrue("Toy cost must scale >= 4x", toys[i + 1].costCoins >= toys[i].costCoins * 4L)
+        }
+        for (s in 0 until GameMath.MAX_EXTRA_HABITAT_SLOTS - 1) {
+            assertEquals(GameMath.habitatSlotUpgradeCost(s) * 4L, GameMath.habitatSlotUpgradeCost(s + 1))
+        }
+    }
+
+    @Test
+    fun harmonyBonusRewardsDistinctActivePatterns() {
+        val baseTraits = CatGenerator.findSeedMeetingRarity(11L, Rarity.COMMON, Rarity.COMMON)
+        val c1 = CatEntity(1L, baseTraits.canonicalSeed, baseTraits, "A", 0L, CatOrigin.STARTER.label, inHabitat = true)
+        val c2 = c1.copy(id = 2L)
+        assertEquals(0L, GameMath.calculateHarmonyBonusBps(listOf(c1, c2)))
+
+        // Distinct patterns raise Harmony bonus
+        var otherTraits = baseTraits
+        for (k in 1L..200L) {
+            val cand = CatGenerator.fromRawSeed(k * 7919L)
+            if (cand.pattern != baseTraits.pattern) {
+                otherTraits = cand
+                break
+            }
+        }
+        val c3 = CatEntity(3L, otherTraits.canonicalSeed, otherTraits, "B", 0L, CatOrigin.STARTER.label, inHabitat = true)
+        assertEquals(GameMath.HARMONY_BPS_PER_EXTRA_PATTERN, GameMath.calculateHarmonyBonusBps(listOf(c1, c3)))
+    }
 }

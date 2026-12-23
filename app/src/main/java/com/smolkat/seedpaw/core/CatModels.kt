@@ -10,12 +10,12 @@ enum class Rarity(
     val fusionCostCoins: Long,
     val shardBonus: Long
 ) {
-    COMMON("Common", 5500, 4L, 8L, 0xFF94A3B8.toInt(), 90L, 120L, 0L),
-    UNCOMMON("Uncommon", 2600, 9L, 15L, 0xFF34D399.toInt(), 210L, 300L, 0L),
-    RARE("Rare", 1200, 17L, 27L, 0xFF38BDF8.toInt(), 560L, 720L, 1L),
-    EPIC("Epic", 500, 30L, 48L, 0xFFC084FC.toInt(), 1_650L, 2_100L, 2L),
-    MYTHIC("Mythic", 170, 52L, 84L, 0xFFFB923C.toInt(), 5_400L, 6_500L, 5L),
-    PRISMATIC("Prismatic", 30, 95L, 150L, 0xFFF472B6.toInt(), 16_000L, 0L, 12L);
+    COMMON("Common", 5500, 5L, 9L, 0xFF94A3B8.toInt(), 120L, 350L, 0L),
+    UNCOMMON("Uncommon", 2600, 12L, 20L, 0xFF34D399.toInt(), 480L, 1_600L, 0L),
+    RARE("Rare", 1200, 28L, 45L, 0xFF38BDF8.toInt(), 2_000L, 7_500L, 1L),
+    EPIC("Epic", 500, 65L, 105L, 0xFFC084FC.toInt(), 8_500L, 36_000L, 3L),
+    MYTHIC("Mythic", 170, 150L, 240L, 0xFFFB923C.toInt(), 38_000L, 180_000L, 8L),
+    PRISMATIC("Prismatic", 30, 340L, 520L, 0xFFF472B6.toInt(), 180_000L, 0L, 20L);
 
     fun nextTier(): Rarity? = when (this) {
         COMMON -> UNCOMMON

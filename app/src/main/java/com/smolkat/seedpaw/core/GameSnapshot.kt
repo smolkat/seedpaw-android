@@ -39,5 +39,11 @@ data class GameSnapshot(
     val completedQuests: Set<StarterQuest> = emptySet(),
     val claimedQuests: Set<StarterQuest> = emptySet(),
     val lastScoutedNewCatdex: Boolean = false,
-    val auditLoaded: Boolean = true
+    val auditLoaded: Boolean = true,
+    val purrEnergy: Int = 5,
+    val maxPurrEnergy: Int = 5,
+    val partyRemainingMinutes: Int = 0,
+    val harmonyBonusBps: Long = 0L,
+    val totalTrades: Int = 0,
+    val claimedMilestones: Set<Milestone> = emptySet()
 )

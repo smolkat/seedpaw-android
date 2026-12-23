@@ -16,6 +16,7 @@ import com.smolkat.seedpaw.core.CommodityType
 import com.smolkat.seedpaw.core.FaucetSinkMetrics
 import com.smolkat.seedpaw.core.FoodTier
 import com.smolkat.seedpaw.core.GameMath
+import com.smolkat.seedpaw.core.GamePhasePreset
 import com.smolkat.seedpaw.core.GameSnapshot
 import com.smolkat.seedpaw.core.LedgerAudit
 import com.smolkat.seedpaw.core.LedgerEntry
@@ -23,6 +24,7 @@ import com.smolkat.seedpaw.core.LedgerTxType
 import com.smolkat.seedpaw.core.MarketEngine
 import com.smolkat.seedpaw.core.MarketFillResult
 import com.smolkat.seedpaw.core.MarketTickSummary
+import com.smolkat.seedpaw.core.Milestone
 import com.smolkat.seedpaw.core.MintedCatOutcome
 import com.smolkat.seedpaw.core.OfflineReport
 import com.smolkat.seedpaw.core.OrderSide
@@ -65,7 +67,10 @@ class SeedPawDatabase(context: Context) :
                 total_fusions INTEGER NOT NULL,
                 total_cats_burned INTEGER NOT NULL,
                 extra_habitat_slots INTEGER NOT NULL DEFAULT 0,
-                last_scouted_cat_id INTEGER
+                last_scouted_cat_id INTEGER,
+                purr_energy INTEGER NOT NULL DEFAULT 5,
+                party_remaining_min INTEGER NOT NULL DEFAULT 0,
+                total_trades INTEGER NOT NULL DEFAULT 0
             )
             """.trimIndent()
         )
@@ -98,6 +103,14 @@ class SeedPawDatabase(context: Context) :
                 code TEXT PRIMARY KEY,
                 completed INTEGER NOT NULL,
                 claimed INTEGER NOT NULL
+            )
+            """.trimIndent()
+        )
+        db.execSQL(
+            """
+            CREATE TABLE claimed_milestones (
+                code TEXT PRIMARY KEY,
+                claimed_ms INTEGER NOT NULL
             )
             """.trimIndent()
         )
@@ -219,6 +232,19 @@ class SeedPawDatabase(context: Context) :
                 """.trimIndent()
             )
         }
+        if (oldVersion < 3) {
+            db.execSQL("ALTER TABLE wallet_state ADD COLUMN purr_energy INTEGER NOT NULL DEFAULT 5")
+            db.execSQL("ALTER TABLE wallet_state ADD COLUMN party_remaining_min INTEGER NOT NULL DEFAULT 0")
+            db.execSQL("ALTER TABLE wallet_state ADD COLUMN total_trades INTEGER NOT NULL DEFAULT 0")
+            db.execSQL(
+                """
+                CREATE TABLE IF NOT EXISTS claimed_milestones (
+                    code TEXT PRIMARY KEY,
+                    claimed_ms INTEGER NOT NULL
+                )
+                """.trimIndent()
+            )
+        }
     }
 
     private fun seedInitialWorld(db: SQLiteDatabase) {
@@ -228,20 +254,23 @@ class SeedPawDatabase(context: Context) :
 
         val w = ContentValues().apply {
             put("id", 1)
-            put("coins", 2_400L)
-            put("shards", 3L)
+            put("coins", 450L)
+            put("shards", 0L)
             put("epic_pity", 0)
             put("mythic_pity", 0)
             put("market_tick", 24L)
             put("entropy_cursor", initialEntropy)
-            put("active_food", FoodTier.SALMON.name)
-            put("food_remaining_min", 75)
+            put("active_food", FoodTier.KIBBLE.name)
+            put("food_remaining_min", 60)
             put("last_wall_ms", nowWall)
             put("last_elapsed_ms", nowElapsed)
             put("theme_mode", ThemeMode.DARK.name)
             put("total_fusions", 0)
             put("total_cats_burned", 0)
             put("extra_habitat_slots", 0)
+            put("purr_energy", GameMath.MAX_PURR_ENERGY)
+            put("party_remaining_min", 0)
+            put("total_trades", 0)
         }
         db.insertOrThrow("wallet_state", null, w)
         for (q in StarterQuest.entries) {
@@ -252,12 +281,12 @@ class SeedPawDatabase(context: Context) :
             })
         }
 
-        appendLedger(db, nowWall, LedgerTxType.STARTER_GRANT, 2_400L, 3L, "init-world")
+        appendLedger(db, nowWall, LedgerTxType.STARTER_GRANT, 450L, 0L, "init-world")
 
-        // Initial commodities
-        putCommodityQty(db, CommodityType.BAIT_TICKET, 4L)
-        putCommodityQty(db, CommodityType.CATNIP_SHARD, 3L)
-        putCommodityQty(db, CommodityType.FUSION_CATALYST, 1L)
+        // Initial commodities (paced for true Early Game progression)
+        putCommodityQty(db, CommodityType.BAIT_TICKET, 2L)
+        putCommodityQty(db, CommodityType.CATNIP_SHARD, 0L)
+        putCommodityQty(db, CommodityType.FUSION_CATALYST, 0L)
 
         // Starter Yarn Ball toy
         db.insertOrThrow("owned_toys", null, ContentValues().apply {
@@ -265,11 +294,10 @@ class SeedPawDatabase(context: Context) :
             put("purchased_ms", nowWall)
         })
 
-        // 3 deterministic starter cats (Common, Uncommon, Rare) so players can immediately enjoy habitat + market
+        // 2 deterministic starter cats (Common + Uncommon) for crisp Early Game curve
         val starters = listOf(
             CatGenerator.findSeedMeetingRarity(initialEntropy + 11L, Rarity.COMMON, Rarity.COMMON),
-            CatGenerator.findSeedMeetingRarity(initialEntropy + 29L, Rarity.UNCOMMON, Rarity.UNCOMMON),
-            CatGenerator.findSeedMeetingRarity(initialEntropy + 73L, Rarity.RARE, Rarity.RARE)
+            CatGenerator.findSeedMeetingRarity(initialEntropy + 29L, Rarity.UNCOMMON, Rarity.UNCOMMON)
         )
         for (traits in starters) {
             insertCatRow(db, traits.canonicalSeed, traits.rawSeed, traits.displayName, nowWall, CatOrigin.STARTER.label)
@@ -368,6 +396,9 @@ class SeedPawDatabase(context: Context) :
         var totalCatsBurned = 0
         var extraHabitatSlots = 0
         var lastScoutedCatId: Long? = null
+        var purrEnergy = GameMath.MAX_PURR_ENERGY
+        var partyRemaining = 0
+        var totalTrades = 0
 
         db.rawQuery("SELECT * FROM wallet_state WHERE id = 1", null).use { c ->
             if (c.moveToFirst()) {
@@ -387,6 +418,12 @@ class SeedPawDatabase(context: Context) :
                 if (extraIdx >= 0) extraHabitatSlots = c.getInt(extraIdx)
                 val scoutIdx = c.getColumnIndex("last_scouted_cat_id")
                 if (scoutIdx >= 0 && !c.isNull(scoutIdx)) lastScoutedCatId = c.getLong(scoutIdx)
+                val purrIdx = c.getColumnIndex("purr_energy")
+                if (purrIdx >= 0) purrEnergy = c.getInt(purrIdx)
+                val partyIdx = c.getColumnIndex("party_remaining_min")
+                if (partyIdx >= 0) partyRemaining = c.getInt(partyIdx)
+                val tradesIdx = c.getColumnIndex("total_trades")
+                if (tradesIdx >= 0) totalTrades = c.getInt(tradesIdx)
             }
         }
 
@@ -432,6 +469,8 @@ class SeedPawDatabase(context: Context) :
         val habitatCapacity = GameMath.habitatCapacity(toys.size, extraHabitatSlots)
         val activeHabitatCount = cats.count { !it.isListed && !it.isSandbox && it.inHabitat }
         val (completedQuests, claimedQuests) = queryQuests(db)
+        val claimedMilestones = queryClaimedMilestones(db)
+        val harmonyBps = GameMath.calculateHarmonyBonusBps(cats)
         val resolvedLastScouted = lastScouted ?: lastScoutedCatId?.let { id -> cats.firstOrNull { it.id == id } }
 
         return GameSnapshot(
@@ -466,7 +505,13 @@ class SeedPawDatabase(context: Context) :
             completedQuests = completedQuests,
             claimedQuests = claimedQuests,
             lastScoutedNewCatdex = lastScoutedNewCatdex,
-            auditLoaded = includeAudit
+            auditLoaded = includeAudit,
+            purrEnergy = purrEnergy.coerceIn(0, GameMath.MAX_PURR_ENERGY),
+            maxPurrEnergy = GameMath.MAX_PURR_ENERGY,
+            partyRemainingMinutes = partyRemaining.coerceAtLeast(0),
+            harmonyBonusBps = harmonyBps,
+            totalTrades = totalTrades,
+            claimedMilestones = claimedMilestones
         )
     }
 
@@ -522,8 +567,8 @@ class SeedPawDatabase(context: Context) :
         val newFoodMin = (wallet.foodRemainingMin - elapsedMin).coerceAtLeast(0)
 
         db.execSQL(
-            "UPDATE wallet_state SET coins = ?, shards = ?, food_remaining_min = ?, active_food = ?, last_wall_ms = ?, last_elapsed_ms = ? WHERE id = 1",
-            arrayOf(newCoins, newShards, newFoodMin, if (newFoodMin > 0) wallet.activeFood else null, nowWall, nowElapsed)
+            "UPDATE wallet_state SET coins = ?, shards = ?, food_remaining_min = ?, active_food = ?, purr_energy = ?, last_wall_ms = ?, last_elapsed_ms = ? WHERE id = 1",
+            arrayOf<Any?>(newCoins, newShards, newFoodMin, if (newFoodMin > 0) wallet.activeFood else null, GameMath.MAX_PURR_ENERGY, nowWall, nowElapsed)
         )
         if (report.baitFound > 0L) {
             val curBait = getCommodityQty(db, CommodityType.BAIT_TICKET)
@@ -547,25 +592,118 @@ class SeedPawDatabase(context: Context) :
         val stampCount = queryStampCount(db)
         val ypm = GameMath.calculateTotalYieldPerMin(cats, toys, stampCount, includeOfflineBonus = false)
         val fedBonus = if (ypm > 0L && wallet.foodRemainingMin > 0 && wallet.activeFood != null) (ypm * 25L) / 100L else 0L
-        val earned = (ypm + fedBonus).coerceAtLeast(0L)
+        val partyMult = if (wallet.partyRemainingMin > 0) 2L else 1L
+        val earned = ((ypm + fedBonus) * partyMult).coerceAtLeast(0L)
         val newFoodMin = (wallet.foodRemainingMin - 1).coerceAtLeast(0)
+        val newPartyMin = (wallet.partyRemainingMin - 1).coerceAtLeast(0)
+        val newPurr = (wallet.purrEnergy + 1).coerceAtMost(GameMath.MAX_PURR_ENERGY)
         val newCoins = wallet.coins + earned
 
         if (updateClock) {
             db.execSQL(
-                "UPDATE wallet_state SET coins = ?, food_remaining_min = ?, active_food = ?, last_wall_ms = ?, last_elapsed_ms = ? WHERE id = 1",
-                arrayOf<Any?>(newCoins, newFoodMin, if (newFoodMin > 0) wallet.activeFood else null, nowWall, nowElapsed)
+                "UPDATE wallet_state SET coins = ?, food_remaining_min = ?, active_food = ?, party_remaining_min = ?, purr_energy = ?, last_wall_ms = ?, last_elapsed_ms = ? WHERE id = 1",
+                arrayOf<Any?>(newCoins, newFoodMin, if (newFoodMin > 0) wallet.activeFood else null, newPartyMin, newPurr, nowWall, nowElapsed)
             )
         } else {
             db.execSQL(
-                "UPDATE wallet_state SET coins = ?, food_remaining_min = ?, active_food = ? WHERE id = 1",
-                arrayOf<Any?>(newCoins, newFoodMin, if (newFoodMin > 0) wallet.activeFood else null)
+                "UPDATE wallet_state SET coins = ?, food_remaining_min = ?, active_food = ?, party_remaining_min = ?, purr_energy = ? WHERE id = 1",
+                arrayOf<Any?>(newCoins, newFoodMin, if (newFoodMin > 0) wallet.activeFood else null, newPartyMin, newPurr)
             )
         }
         if (earned > 0L) {
             appendLedger(db, nowWall, LedgerTxType.HABITAT_YIELD, earned, 0L, "hab-tick")
         }
         earned
+    }
+
+    /** Recharges +1 Purr Heart (used by 45s active play timer). */
+    fun rechargePurrEnergy(): Result<Int> = inTx { db ->
+        val wallet = readWallet(db)
+        val next = (wallet.purrEnergy + 1).coerceAtMost(GameMath.MAX_PURR_ENERGY)
+        if (next != wallet.purrEnergy) {
+            db.execSQL("UPDATE wallet_state SET purr_energy = ? WHERE id = 1", arrayOf<Any?>(next))
+        }
+        next
+    }
+
+    /** Grants a tactile active-play Purr Gift when petting a cat with Purr Energy > 0. */
+    fun collectPurrGift(): Result<Pair<Long, Boolean>> = inTx { db ->
+        val wallet = readWallet(db)
+        if (wallet.purrEnergy <= 0) return@inTx (0L to false)
+        val cats = queryCats(db)
+        val toys = queryToys(db)
+        val stampCount = queryStampCount(db)
+        val ypm = GameMath.calculateTotalYieldPerMin(cats, toys, stampCount, includeOfflineBonus = false)
+        val giftCoins = GameMath.calculatePurrGiftCoins(ypm)
+        val nextEntropy = SplitMix64.mix64(wallet.entropyCursor xor System.nanoTime())
+        val bonusBait = SplitMix64(nextEntropy).nextChanceBps(1200)
+        val nowWall = System.currentTimeMillis()
+        db.execSQL(
+            "UPDATE wallet_state SET coins = ?, purr_energy = ?, entropy_cursor = ? WHERE id = 1",
+            arrayOf<Any?>(wallet.coins + giftCoins, wallet.purrEnergy - 1, nextEntropy)
+        )
+        if (bonusBait) {
+            putCommodityQty(db, CommodityType.BAIT_TICKET, getCommodityQty(db, CommodityType.BAIT_TICKET) + 1L)
+        }
+        appendLedger(db, nowWall, LedgerTxType.PURR_GIFT, giftCoins, 0L, "purr-gift")
+        giftCoins to bonusBait
+    }
+
+    /** Activates a 10-minute 2x Yield Catnip Party booster. */
+    fun activateCatnipParty(): Result<Unit> = inTx { db ->
+        val wallet = readWallet(db)
+        if (wallet.partyRemainingMin > 0) {
+            throw IllegalStateException("Catnip Rush already active (${wallet.partyRemainingMin}m left)")
+        }
+        if (wallet.coins < GameMath.PARTY_COST_COINS) {
+            throw IllegalStateException("Need ${GameMath.formatCoins(GameMath.PARTY_COST_COINS)} Coins")
+        }
+        if (wallet.shards < GameMath.PARTY_COST_SHARDS) {
+            throw IllegalStateException("Need ${GameMath.PARTY_COST_SHARDS} Catnip Shards")
+        }
+        val nowWall = System.currentTimeMillis()
+        val newShards = wallet.shards - GameMath.PARTY_COST_SHARDS
+        db.execSQL(
+            "UPDATE wallet_state SET coins = ?, shards = ?, party_remaining_min = ? WHERE id = 1",
+            arrayOf<Any?>(wallet.coins - GameMath.PARTY_COST_COINS, newShards, GameMath.PARTY_DURATION_MINUTES)
+        )
+        putCommodityQty(db, CommodityType.CATNIP_SHARD, newShards)
+        appendLedger(db, nowWall, LedgerTxType.CATNIP_PARTY, -GameMath.PARTY_COST_COINS, -GameMath.PARTY_COST_SHARDS, "catnip-rush")
+    }
+
+    fun claimMilestone(milestone: Milestone): Result<Unit> = inTx { db ->
+        val claimed = queryClaimedMilestones(db)
+        if (claimed.contains(milestone)) throw IllegalStateException("Milestone already claimed")
+        val wallet = readWallet(db)
+        val cats = queryCats(db)
+        val toys = queryToys(db)
+        val stampCount = queryStampCount(db)
+        val progress = when (milestone) {
+            Milestone.CATDEX_5, Milestone.CATDEX_12, Milestone.CATDEX_24, Milestone.CATDEX_36 -> stampCount
+            Milestone.FUSE_1, Milestone.FUSE_5, Milestone.FUSE_15 -> wallet.totalFusions
+            Milestone.TRADE_3, Milestone.TRADE_15 -> wallet.totalTrades
+            Milestone.TOYS_3, Milestone.TOYS_5 -> toys.size
+            Milestone.OWN_PRISMATIC -> if (cats.any { !it.isSandbox && it.traits.rarity == Rarity.PRISMATIC }) 1 else 0
+        }
+        if (progress < milestone.target) {
+            throw IllegalStateException("Progress $progress/${milestone.target}")
+        }
+        val nowWall = System.currentTimeMillis()
+        val newCoins = wallet.coins + milestone.rewardCoins
+        val newShards = wallet.shards + milestone.rewardShards
+        db.execSQL("UPDATE wallet_state SET coins = ?, shards = ? WHERE id = 1", arrayOf<Any?>(newCoins, newShards))
+        putCommodityQty(db, CommodityType.CATNIP_SHARD, newShards)
+        if (milestone.rewardBait > 0L) {
+            putCommodityQty(db, CommodityType.BAIT_TICKET, getCommodityQty(db, CommodityType.BAIT_TICKET) + milestone.rewardBait)
+        }
+        if (milestone.rewardCatalysts > 0L) {
+            putCommodityQty(db, CommodityType.FUSION_CATALYST, getCommodityQty(db, CommodityType.FUSION_CATALYST) + milestone.rewardCatalysts)
+        }
+        db.insertOrThrow("claimed_milestones", null, ContentValues().apply {
+            put("code", milestone.name)
+            put("claimed_ms", nowWall)
+        })
+        appendLedger(db, nowWall, LedgerTxType.MILESTONE_REWARD, milestone.rewardCoins, milestone.rewardShards, milestone.name)
     }
 
     fun refillFood(tier: FoodTier): Result<Unit> = inTx { db ->
@@ -666,12 +804,16 @@ class SeedPawDatabase(context: Context) :
         appendLedger(db, nowWall, LedgerTxType.QUEST_REWARD, quest.rewardCoins, quest.rewardShards, quest.name)
     }
 
-    /** Executes an atomic pity-aware deterministic scout roll using Bait Ticket or Fish Coins. */
-    fun scoutCat(useBaitTicket: Boolean): Result<MintedCatOutcome> = inTx { db ->
+    /** Executes an atomic pity-aware deterministic scout roll using Bait Ticket, Coins, or Astral Scout. */
+    fun scoutCat(useBaitTicket: Boolean, astral: Boolean = false): Result<MintedCatOutcome> = inTx { db ->
         val wallet = readWallet(db)
         val nowWall = System.currentTimeMillis()
-        val coinCost = if (useBaitTicket) 0L else GameMath.SCOUT_COIN_COST
-        if (useBaitTicket) {
+        val coinCost = when {
+            astral -> GameMath.ASTRAL_SCOUT_COIN_COST
+            useBaitTicket -> 0L
+            else -> GameMath.SCOUT_COIN_COST
+        }
+        if (useBaitTicket && !astral) {
             val baitQty = getCommodityQty(db, CommodityType.BAIT_TICKET)
             if (baitQty < 1L) throw IllegalStateException("No Bait Tickets left")
             putCommodityQty(db, CommodityType.BAIT_TICKET, baitQty - 1L)
@@ -681,16 +823,16 @@ class SeedPawDatabase(context: Context) :
             }
         }
 
-        val nextEpic = wallet.epicPity + 1
-        val nextMythic = wallet.mythicPity + 1
+        val pityStep = if (astral) 2 else 1
+        val nextEpic = wallet.epicPity + pityStep
+        val nextMythic = wallet.mythicPity + pityStep
         val nextEntropy = SplitMix64.mix64(wallet.entropyCursor + 0x9E3779B97F4A7C15uL.toLong())
         val pityFloor = CatGenerator.requiredPityMinRarity(nextEpic, nextMythic)
 
-        val traits = if (pityFloor != null) {
-            CatGenerator.findSeedMeetingRarity(nextEntropy, pityFloor)
-        } else {
-            val rng = SplitMix64(nextEntropy)
-            CatGenerator.fromRawSeed(rng.nextLong())
+        val traits = when {
+            pityFloor != null -> CatGenerator.findSeedMeetingRarity(nextEntropy, pityFloor)
+            astral -> CatGenerator.findSeedMeetingRarity(nextEntropy, Rarity.UNCOMMON)
+            else -> CatGenerator.fromRawSeed(SplitMix64(nextEntropy).nextLong())
         }
 
         val updatedEpicPity = if (traits.rarity.ordinal >= Rarity.EPIC.ordinal) 0 else nextEpic
@@ -931,6 +1073,7 @@ class SeedPawDatabase(context: Context) :
 
         if (matchedQty > 0L) {
             markQuestCompleted(db, StarterQuest.TRADE_MARKET)
+            db.execSQL("UPDATE wallet_state SET total_trades = total_trades + 1 WHERE id = 1")
             db.insertOrThrow("trade_events", null, ContentValues().apply {
                 put("tick", wallet.marketTick)
                 put("summary", "Filled ${side.name} ${matchedQty}x ${commodity.shortName} @ ${GameMath.formatCoins(totalGross / matchedQty)}")
@@ -1010,6 +1153,7 @@ class SeedPawDatabase(context: Context) :
             appendLedger(db, nowWall, LedgerTxType.BOUNTY_FILL, matchingBounty.offerCoins, 0L, cat.canonicalSeed)
             appendLedger(db, nowWall, LedgerTxType.MARKET_TAX_BURN, -tax, 0L, "bounty-tax-${matchingBounty.id}")
             markQuestCompleted(db, StarterQuest.TRADE_MARKET)
+            db.execSQL("UPDATE wallet_state SET total_trades = total_trades + 1 WHERE id = 1")
             db.insertOrThrow("trade_events", null, ContentValues().apply {
                 put("tick", wallet.marketTick)
                 put("summary", "Auto-filled bounty! Sold ${cat.traits.displayName} for ${GameMath.formatCoins(matchingBounty.offerCoins)}")
@@ -1070,6 +1214,7 @@ class SeedPawDatabase(context: Context) :
         stampCatdex(db, listing.traits.catdexKey, listing.traits.canonicalSeed, nowWall)
         appendLedger(db, nowWall, LedgerTxType.MARKET_BUY, -listing.priceCoins, 0L, listing.traits.canonicalSeed)
         markQuestCompleted(db, StarterQuest.TRADE_MARKET)
+        db.execSQL("UPDATE wallet_state SET total_trades = total_trades + 1 WHERE id = 1")
         db.insertOrThrow("trade_events", null, ContentValues().apply {
             put("tick", wallet.marketTick)
             put("summary", "Bought ${listing.traits.displayName} (${listing.traits.rarity.displayName})")
@@ -1175,6 +1320,7 @@ class SeedPawDatabase(context: Context) :
         appendLedger(db, nowWall, LedgerTxType.BOUNTY_FILL, bounty.offerCoins, 0L, cat.canonicalSeed)
         appendLedger(db, nowWall, LedgerTxType.MARKET_TAX_BURN, -tax, 0L, "bounty-tax-$bountyId")
         markQuestCompleted(db, StarterQuest.TRADE_MARKET)
+        db.execSQL("UPDATE wallet_state SET total_trades = total_trades + 1 WHERE id = 1")
         db.insertOrThrow("trade_events", null, ContentValues().apply {
             put("tick", wallet.marketTick)
             put("summary", "Fulfilled bounty: ${cat.traits.displayName} → +${GameMath.formatCoins(net)}")
@@ -1196,6 +1342,7 @@ class SeedPawDatabase(context: Context) :
         var totalFilledPlayerListings = 0
         var totalFilledPlayerOrders = 0
         var totalMatchedPlayerBounties = 0
+        var totalTradesInc = 0
 
         val safeTicks = tickCount.coerceIn(1, 24)
         for (step in 0 until safeTicks) {
@@ -1360,6 +1507,7 @@ class SeedPawDatabase(context: Context) :
                     }
                 }
                 markQuestCompleted(db, StarterQuest.TRADE_MARKET)
+                totalTradesInc += restingMatches.size
             }
 
             // Cross resting player trait bounties against open AI cat listings
@@ -1380,6 +1528,7 @@ class SeedPawDatabase(context: Context) :
                 )
                 stampCatdex(db, bm.traits.catdexKey, bm.traits.canonicalSeed, nowWall)
                 markQuestCompleted(db, StarterQuest.TRADE_MARKET)
+                totalTradesInc++
                 db.insertOrThrow("trade_events", null, ContentValues().apply {
                     put("tick", currentTick)
                     put("summary", "Bounty auto-matched! Acquired ${bm.traits.displayName}")
@@ -1404,6 +1553,7 @@ class SeedPawDatabase(context: Context) :
                     appendLedger(db, nowWall, LedgerTxType.MARKET_TAX_BURN, -output.taxBurnedForPlayer, 0L, "bot-tax-t$currentTick")
                 }
                 markQuestCompleted(db, StarterQuest.TRADE_MARKET)
+                totalTradesInc++
             }
         }
 
@@ -1415,8 +1565,8 @@ class SeedPawDatabase(context: Context) :
             "DELETE FROM trade_events WHERE id NOT IN (SELECT id FROM trade_events ORDER BY id DESC LIMIT 35)"
         )
         db.execSQL(
-            "UPDATE wallet_state SET coins = ?, shards = ?, market_tick = ? WHERE id = 1",
-            arrayOf<Any?>(currentCoins, currentShards, currentTick)
+            "UPDATE wallet_state SET coins = ?, shards = ?, market_tick = ?, total_trades = total_trades + ? WHERE id = 1",
+            arrayOf<Any?>(currentCoins, currentShards, currentTick, totalTradesInc)
         )
         MarketTickSummary(
             filledListings = totalFilledPlayerListings,
@@ -1439,6 +1589,168 @@ class SeedPawDatabase(context: Context) :
         )
         putCommodityQty(db, CommodityType.CATNIP_SHARD, newShards)
         appendLedger(db, nowWall, LedgerTxType.SANDBOX_INJECT, actualCoinDelta, actualShardDelta, label)
+    }
+
+    /** Playtester Toolkit: jumps cleanly to Early / Mid / Late / End game state with balanced ledger. */
+    fun applyPhasePreset(preset: GamePhasePreset): Result<Unit> = inTx { db ->
+        val nowWall = System.currentTimeMillis()
+        val nowElapsed = SystemClock.elapsedRealtime()
+        val seedBase = 0x5EED_0000_0000_2026L + preset.ordinal * 9973L
+
+        val currentTheme = db.rawQuery("SELECT theme_mode FROM wallet_state WHERE id = 1", null).use { c ->
+            if (c.moveToFirst()) c.getString(0) else ThemeMode.DARK.name
+        }
+        db.delete("cats", null, null)
+        db.delete("owned_toys", null, null)
+        db.delete("catdex_stamps", null, null)
+        db.delete("ledger_entries", null, null)
+        db.delete("starter_quests", null, null)
+        db.delete("claimed_milestones", null, null)
+        db.delete("cat_listings", "is_player = 1", null)
+        db.delete("commodity_orders", "is_player = 1", null)
+        db.delete("trait_bounties", "is_player = 1", null)
+
+        val coins: Long
+        val shards: Long
+        val baits: Long
+        val catalysts: Long
+        val toys: List<ToyItem>
+        val extraSlots: Int
+        val food: FoodTier
+        val fusions: Int
+        val trades: Int
+        val rarities: List<Rarity>
+
+        when (preset) {
+            GamePhasePreset.EARLY -> {
+                coins = 450L; shards = 0L; baits = 2L; catalysts = 0L
+                toys = listOf(ToyItem.YARN_BALL); extraSlots = 0
+                food = FoodTier.KIBBLE; fusions = 0; trades = 0
+                rarities = listOf(Rarity.COMMON, Rarity.UNCOMMON)
+            }
+            GamePhasePreset.MID -> {
+                coins = 18_000L; shards = 12L; baits = 6L; catalysts = 3L
+                toys = listOf(ToyItem.YARN_BALL, ToyItem.CARDBOARD_FORT, ToyItem.SCRATCH_TOWER)
+                extraSlots = 2; food = FoodTier.SALMON; fusions = 4; trades = 5
+                rarities = listOf(
+                    Rarity.EPIC, Rarity.RARE, Rarity.RARE, Rarity.RARE,
+                    Rarity.UNCOMMON, Rarity.UNCOMMON, Rarity.UNCOMMON, Rarity.UNCOMMON,
+                    Rarity.COMMON, Rarity.COMMON, Rarity.COMMON
+                )
+            }
+            GamePhasePreset.LATE -> {
+                coins = 160_000L; shards = 60L; baits = 12L; catalysts = 8L
+                toys = ToyItem.entries.toList(); extraSlots = 4
+                food = FoodTier.SASHIMI; fusions = 14; trades = 18
+                rarities = listOf(
+                    Rarity.MYTHIC, Rarity.MYTHIC, Rarity.EPIC, Rarity.EPIC, Rarity.EPIC,
+                    Rarity.RARE, Rarity.RARE, Rarity.RARE, Rarity.RARE,
+                    Rarity.UNCOMMON, Rarity.UNCOMMON, Rarity.UNCOMMON, Rarity.UNCOMMON,
+                    Rarity.COMMON, Rarity.COMMON, Rarity.COMMON,
+                    Rarity.EPIC, Rarity.RARE, Rarity.UNCOMMON, Rarity.COMMON
+                )
+            }
+            GamePhasePreset.ENDGAME -> {
+                coins = 1_250_000L; shards = 240L; baits = 25L; catalysts = 18L
+                toys = ToyItem.entries.toList(); extraSlots = GameMath.MAX_EXTRA_HABITAT_SLOTS
+                food = FoodTier.TRUFFLE; fusions = 32; trades = 40
+                rarities = listOf(
+                    Rarity.PRISMATIC, Rarity.MYTHIC, Rarity.MYTHIC, Rarity.MYTHIC,
+                    Rarity.EPIC, Rarity.EPIC, Rarity.EPIC, Rarity.EPIC,
+                    Rarity.RARE, Rarity.RARE, Rarity.RARE, Rarity.RARE,
+                    Rarity.UNCOMMON, Rarity.UNCOMMON, Rarity.UNCOMMON, Rarity.UNCOMMON,
+                    Rarity.COMMON, Rarity.COMMON, Rarity.COMMON, Rarity.COMMON,
+                    Rarity.MYTHIC, Rarity.EPIC, Rarity.RARE, Rarity.UNCOMMON,
+                    Rarity.PRISMATIC, Rarity.EPIC, Rarity.RARE, Rarity.COMMON
+                )
+            }
+        }
+
+        db.execSQL(
+            """
+            UPDATE wallet_state SET
+                coins = ?, shards = ?, epic_pity = ?, mythic_pity = ?,
+                active_food = ?, food_remaining_min = ?, last_wall_ms = ?, last_elapsed_ms = ?,
+                theme_mode = ?, total_fusions = ?, total_cats_burned = ?,
+                extra_habitat_slots = ?, last_scouted_cat_id = NULL,
+                purr_energy = ?, party_remaining_min = 0, total_trades = ?
+            WHERE id = 1
+            """.trimIndent(),
+            arrayOf<Any?>(
+                coins, shards, if (preset == GamePhasePreset.EARLY) 0 else 8, if (preset == GamePhasePreset.EARLY) 0 else 24,
+                food.name, food.durationMinutes, nowWall, nowElapsed,
+                currentTheme, fusions, fusions * 3, extraSlots, GameMath.MAX_PURR_ENERGY, trades
+            )
+        )
+        appendLedger(db, nowWall, LedgerTxType.STARTER_GRANT, coins, shards, "preset-${preset.name}")
+        putCommodityQty(db, CommodityType.BAIT_TICKET, baits)
+        putCommodityQty(db, CommodityType.CATNIP_SHARD, shards)
+        putCommodityQty(db, CommodityType.FUSION_CATALYST, catalysts)
+
+        for (toy in toys) {
+            db.insertOrThrow("owned_toys", null, ContentValues().apply {
+                put("code", toy.name)
+                put("purchased_ms", nowWall)
+            })
+        }
+
+        val cap = GameMath.habitatCapacity(toys.size, extraSlots)
+        rarities.forEachIndexed { idx, r ->
+            val traits = CatGenerator.findSeedMeetingRarity(seedBase + idx * 131L, r, r)
+            val inHab = idx < cap
+            insertCatRow(db, traits.canonicalSeed, traits.rawSeed, traits.displayName, nowWall, CatOrigin.SCOUT.label, inHabitat = inHab, isSandbox = false)
+            stampCatdex(db, traits.catdexKey, traits.canonicalSeed, nowWall)
+        }
+
+        val targetStamps = when (preset) {
+            GamePhasePreset.EARLY -> 2
+            GamePhasePreset.MID -> 14
+            GamePhasePreset.LATE -> 26
+            GamePhasePreset.ENDGAME -> 35
+        }
+        var stampCursor = 0
+        outer@ for (r in Rarity.entries) {
+            for (pat in CoatPattern.entries) {
+                if (queryStampCount(db) >= targetStamps) break@outer
+                val key = "${r.name}:${pat.name}"
+                val dummyTraits = CatGenerator.findSeedMeetingRarity(seedBase + 50_000L + stampCursor++, r, r)
+                stampCatdex(db, key, dummyTraits.canonicalSeed, nowWall)
+            }
+        }
+
+        val questDone = preset != GamePhasePreset.EARLY
+        for (q in StarterQuest.entries) {
+            db.insertOrThrow("starter_quests", null, ContentValues().apply {
+                put("code", q.name)
+                put("completed", if (questDone) 1 else 0)
+                put("claimed", if (questDone) 1 else 0)
+            })
+        }
+    }
+
+    /** Playtester Toolkit: mints a real cat of any exact rarity for testing fusion/market/visuals. */
+    fun mintRarityPlaytest(rarity: Rarity): Result<MintedCatOutcome> = inTx { db ->
+        val wallet = readWallet(db)
+        val nowWall = System.currentTimeMillis()
+        val nextEntropy = SplitMix64.mix64(wallet.entropyCursor xor System.nanoTime())
+        val traits = CatGenerator.findSeedMeetingRarity(nextEntropy, rarity, rarity)
+        val putInHab = hasHabitatSpace(db, wallet.extraHabitatSlots)
+        val id = insertCatRow(
+            db, traits.canonicalSeed, traits.rawSeed, traits.displayName,
+            nowWall, "Playtest", inHabitat = putInHab, isSandbox = false
+        )
+        db.execSQL("UPDATE wallet_state SET entropy_cursor = ?, last_scouted_cat_id = ? WHERE id = 1", arrayOf<Any?>(nextEntropy, id))
+        val isNew = stampCatdex(db, traits.catdexKey, traits.canonicalSeed, nowWall)
+        MintedCatOutcome(CatEntity(id, traits.canonicalSeed, traits, traits.displayName, nowWall, "Playtest", false, putInHab, false), isNew)
+    }
+
+    /** Playtester Toolkit: backdates last_wall_ms & last_elapsed_ms to test Offline Progression reports. */
+    fun simulateOfflineWarp(minutes: Int): Result<Unit> = inTx { db ->
+        val deltaMs = minutes.coerceIn(1, 1_440).toLong() * 60_000L
+        db.execSQL(
+            "UPDATE wallet_state SET last_wall_ms = last_wall_ms - ?, last_elapsed_ms = CASE WHEN last_elapsed_ms > ? THEN last_elapsed_ms - ? ELSE 1 END WHERE id = 1",
+            arrayOf<Any?>(deltaMs, deltaMs, deltaMs)
+        )
     }
 
     fun setThemeMode(mode: ThemeMode): Result<Unit> = inTx { db ->
@@ -1482,12 +1794,16 @@ class SeedPawDatabase(context: Context) :
         val entropyCursor: Long,
         val activeFood: String?,
         val foodRemainingMin: Int,
-        val extraHabitatSlots: Int
+        val extraHabitatSlots: Int,
+        val purrEnergy: Int,
+        val partyRemainingMin: Int,
+        val totalFusions: Int,
+        val totalTrades: Int
     )
 
     private fun readWallet(db: SQLiteDatabase): WalletRow {
         db.rawQuery(
-            "SELECT coins, shards, epic_pity, mythic_pity, market_tick, entropy_cursor, active_food, food_remaining_min, extra_habitat_slots FROM wallet_state WHERE id = 1",
+            "SELECT coins, shards, epic_pity, mythic_pity, market_tick, entropy_cursor, active_food, food_remaining_min, extra_habitat_slots, purr_energy, party_remaining_min, total_fusions, total_trades FROM wallet_state WHERE id = 1",
             null
         ).use { c ->
             if (!c.moveToFirst()) throw IllegalStateException("Wallet state missing")
@@ -1500,7 +1816,11 @@ class SeedPawDatabase(context: Context) :
                 entropyCursor = c.getLong(5),
                 activeFood = c.getString(6),
                 foodRemainingMin = c.getInt(7),
-                extraHabitatSlots = c.getInt(8)
+                extraHabitatSlots = c.getInt(8),
+                purrEnergy = c.getInt(9),
+                partyRemainingMin = c.getInt(10),
+                totalFusions = c.getInt(11),
+                totalTrades = c.getInt(12)
             )
         }
     }
@@ -1590,6 +1910,16 @@ class SeedPawDatabase(context: Context) :
             }
         }
         return completed to claimed
+    }
+
+    private fun queryClaimedMilestones(db: SQLiteDatabase): Set<Milestone> {
+        val claimed = mutableSetOf<Milestone>()
+        db.rawQuery("SELECT code FROM claimed_milestones", null).use { c ->
+            while (c.moveToNext()) {
+                runCatching { Milestone.valueOf(c.getString(0)) }.getOrNull()?.let { claimed.add(it) }
+            }
+        }
+        return claimed
     }
 
     private fun getCommodityQty(db: SQLiteDatabase, type: CommodityType): Long {
@@ -1812,6 +2142,6 @@ class SeedPawDatabase(context: Context) :
 
     companion object {
         private const val DB_NAME = "seedpaw_v1.db"
-        private const val DB_VERSION = 2
+        private const val DB_VERSION = 3
     }
 }

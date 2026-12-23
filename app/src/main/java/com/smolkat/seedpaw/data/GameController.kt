@@ -7,9 +7,11 @@ import com.smolkat.seedpaw.core.CatEntity
 import com.smolkat.seedpaw.core.CoatPattern
 import com.smolkat.seedpaw.core.CommodityType
 import com.smolkat.seedpaw.core.FoodTier
+import com.smolkat.seedpaw.core.GamePhasePreset
 import com.smolkat.seedpaw.core.GameSnapshot
 import com.smolkat.seedpaw.core.LedgerEntry
 import com.smolkat.seedpaw.core.MarketFillResult
+import com.smolkat.seedpaw.core.Milestone
 import com.smolkat.seedpaw.core.MintedCatOutcome
 import com.smolkat.seedpaw.core.OfflineReport
 import com.smolkat.seedpaw.core.OrderSide
@@ -54,6 +56,7 @@ class GameController(context: Context) {
             if (!tickActive) return
             tickCounter++
             val runHabitatTick = (tickCounter % 10 == 0)
+            val runPurrRecharge = (tickCounter % 8 == 0) && !runHabitatTick
             dbExecutor.execute {
                 // Advance simulated AI market every 6 seconds
                 val summary = market.advanceMarketTicks(1).getOrNull()
@@ -67,6 +70,8 @@ class GameController(context: Context) {
                 // Credit 1 minute of passive habitat yield every 60 seconds (1:1 real-time parity)
                 if (runHabitatTick) {
                     db.collectLiveHabitatTick(updateClock = (pendingOffline == null))
+                } else if (runPurrRecharge) {
+                    db.rechargePurrEnergy()
                 }
                 refreshSync()
             }
@@ -203,9 +208,29 @@ class GameController(context: Context) {
         }
     }
 
-    fun scoutCat(useBaitTicket: Boolean, onMinted: ((MintedCatOutcome) -> Unit)? = null) {
+    fun collectPurrGift(onDone: ((Long, Boolean) -> Unit)? = null) {
         dbExecutor.execute {
-            db.scoutCat(useBaitTicket).onSuccess { outcome ->
+            val (coins, gotBait) = db.collectPurrGift().getOrDefault(0L to false)
+            if (coins > 0L) refreshSync()
+            onDone?.let { cb -> mainHandler.post { cb(coins, gotBait) } }
+        }
+    }
+
+    fun activateCatnipParty(onSuccess: (() -> Unit)? = null) {
+        runUnitAction("Catnip Rush! 2× Yield for 10m!", celebratory = true, onSuccess = onSuccess) {
+            db.activateCatnipParty()
+        }
+    }
+
+    fun claimMilestone(milestone: Milestone, onSuccess: (() -> Unit)? = null) {
+        runUnitAction("Milestone claimed: ${milestone.title}!", celebratory = true, onSuccess = onSuccess) {
+            db.claimMilestone(milestone)
+        }
+    }
+
+    fun scoutCat(useBaitTicket: Boolean, astral: Boolean = false, onMinted: ((MintedCatOutcome) -> Unit)? = null) {
+        dbExecutor.execute {
+            db.scoutCat(useBaitTicket, astral = astral).onSuccess { outcome ->
                 lastScouted = outcome.cat
                 lastScoutedNewCatdex = outcome.isNewCatdex
                 if (onMinted == null) {
@@ -356,6 +381,45 @@ class GameController(context: Context) {
         dbExecutor.execute {
             db.setThemeMode(mode)
             refreshSync()
+        }
+    }
+
+    fun applyPhasePreset(preset: GamePhasePreset) {
+        dbExecutor.execute {
+            db.applyPhasePreset(preset).onSuccess {
+                pendingOffline = null
+                lastScouted = null
+                lastScoutedNewCatdex = false
+                notifyToast("Loaded ${preset.label} preset!", true)
+                refreshSync()
+            }.onFailure { err ->
+                notifyToast(err.message ?: "Preset failed", false)
+            }
+        }
+    }
+
+    fun mintRarityPlaytest(rarity: Rarity) {
+        dbExecutor.execute {
+            db.mintRarityPlaytest(rarity).onSuccess { outcome ->
+                lastScouted = outcome.cat
+                lastScoutedNewCatdex = outcome.isNewCatdex
+                notifyToast("Minted ${rarity.displayName}: ${outcome.cat.traits.displayName}", rarity.isHighTier)
+                refreshSync()
+            }.onFailure { err ->
+                notifyToast(err.message ?: "Mint failed", false)
+            }
+        }
+    }
+
+    fun simulateOfflineWarp(minutes: Int) {
+        dbExecutor.execute {
+            db.simulateOfflineWarp(minutes).onSuccess {
+                pendingOffline = db.computePendingOfflineReport()
+                notifyToast("Simulated ${minutes}m away — check Habitat!", true)
+                refreshSync()
+            }.onFailure { err ->
+                notifyToast(err.message ?: "Offline warp failed", false)
+            }
         }
     }
 

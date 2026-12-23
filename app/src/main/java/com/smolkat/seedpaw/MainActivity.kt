@@ -43,6 +43,7 @@ class MainActivity : Activity() {
     private lateinit var coinsText: TextView
     private lateinit var shardsText: TextView
     private lateinit var yieldText: TextView
+    private var qaBtn: TextView? = null
     private lateinit var menuBtn: TextView
     private val navItems = mutableMapOf<Tab, TextView>()
 
@@ -75,9 +76,15 @@ class MainActivity : Activity() {
             runOnUiThread { showBanner(msg, celebratory) }
         }
 
-        habitatTab = HabitatTab(this, controller) { msg, celebratory ->
-            showBanner(msg, celebratory)
-        }
+        habitatTab = HabitatTab(
+            context = this,
+            controller = controller,
+            onBanner = { msg, celebratory -> showBanner(msg, celebratory) },
+            onNavigateTab = { idx ->
+                activeTab = Tab.entries.getOrElse(idx) { Tab.HABITAT }
+                render(controller.snapshot)
+            }
+        )
         scoutFuseTab = ScoutFuseTab(this, controller)
         marketTab = MarketTab(this, controller)
         catdexTab = CatdexTab(this)
@@ -94,11 +101,14 @@ class MainActivity : Activity() {
             setPadding(h, v, h, v)
         }
         val walletCol = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        val appTitle = UiTheme.label(this, "SeedPaw", 16f, 0xFFF5F3FF.toInt(), bold = true).apply {
+        val titleStr = if (EditionConfig.IS_PLAYTESTER) "SeedPaw QA" else "SeedPaw"
+        val appTitle = UiTheme.label(this, titleStr, 16f, 0xFFF5F3FF.toInt(), bold = true).apply {
             tag = "title"
-            setOnLongClickListener {
-                SandboxDrawer.show(this@MainActivity, controller, currentPalette())
-                true
+            if (EditionConfig.IS_PLAYTESTER) {
+                setOnLongClickListener {
+                    SandboxDrawer.show(this@MainActivity, controller, currentPalette())
+                    true
+                }
             }
         }
         val curRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
@@ -112,8 +122,25 @@ class MainActivity : Activity() {
         walletCol.addView(curRow)
         headerBar.addView(walletCol, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
 
-        // >= 48dp accessible settings/tools button (houses Theme, Seed Inspector & Economy Lab)
         val btnSize = UiTheme.dp(this, 48f)
+        if (EditionConfig.IS_PLAYTESTER) {
+            val qa = TextView(this).apply {
+                text = "QA"
+                setTextSize(12f)
+                typeface = android.graphics.Typeface.DEFAULT_BOLD
+                gravity = Gravity.CENTER
+                minWidth = btnSize
+                minHeight = btnSize
+                setOnClickListener {
+                    SandboxDrawer.show(this@MainActivity, controller, currentPalette())
+                }
+            }
+            qaBtn = qa
+            headerBar.addView(qa, LinearLayout.LayoutParams(btnSize, btnSize).apply {
+                rightMargin = UiTheme.dp(this@MainActivity, 6f)
+            })
+        }
+
         menuBtn = TextView(this).apply {
             text = "⚙"
             setTextSize(18f)
@@ -166,7 +193,6 @@ class MainActivity : Activity() {
 
         rootFrame.addView(mainCol, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
 
-        // Sleek in-app floating notification pill above navBar (replaces rate-limited system Toasts)
         bannerPill = UiTheme.label(this, "", 12.5f, 0xFFF5F3FF.toInt(), bold = true).apply {
             gravity = Gravity.CENTER
             visibility = View.GONE
@@ -246,12 +272,11 @@ class MainActivity : Activity() {
             applyChromeTheme(p)
         }
 
-        // Update live tabular currency header
-        coinsText.text = "${GameMath.formatCoins(snap.coins)}c"
+        val shownYpm = if (snap.partyRemainingMinutes > 0) snap.totalYieldPerMin * 2L else snap.totalYieldPerMin
+        coinsText.text = "${GameMath.formatCompact(snap.coins)}c"
         shardsText.text = "  •  ${snap.shards}s"
-        yieldText.text = "  (+${GameMath.formatCompact(snap.totalYieldPerMin)}/m)"
+        yieldText.text = if (snap.partyRemainingMinutes > 0) "  (+${GameMath.formatCompact(shownYpm)}/m 2×)" else "  (+${GameMath.formatCompact(shownYpm)}/m)"
 
-        // Show active tab
         habitatTab.visibility = if (activeTab == Tab.HABITAT) View.VISIBLE else View.GONE
         scoutFuseTab.visibility = if (activeTab == Tab.SCOUT) View.VISIBLE else View.GONE
         marketTab.visibility = if (activeTab == Tab.MARKET) View.VISIBLE else View.GONE
@@ -283,6 +308,15 @@ class MainActivity : Activity() {
         shardsText.setTextColor(p.shard)
         yieldText.setTextColor(p.textSecondary)
         (headerBar.findViewWithTag<TextView>("title"))?.setTextColor(p.textPrimary)
+
+        qaBtn?.apply {
+            setTextColor(p.accent)
+            background = UiTheme.rippleBg(
+                p.accentSoft, UiTheme.dp(this@MainActivity, 14f).toFloat(),
+                strokeColor = UiTheme.withAlpha(p.accent, 140),
+                strokeWidthPx = UiTheme.dp(this@MainActivity, 1f).coerceAtLeast(1)
+            )
+        }
 
         menuBtn.setTextColor(p.textPrimary)
         menuBtn.background = UiTheme.rippleBg(

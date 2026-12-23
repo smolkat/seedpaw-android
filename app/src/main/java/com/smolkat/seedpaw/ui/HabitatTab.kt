@@ -4,10 +4,14 @@ import android.content.Context
 import android.view.Gravity
 import android.view.View
 import android.widget.LinearLayout
+import android.widget.ProgressBar
 import android.widget.ScrollView
+import com.smolkat.seedpaw.EditionConfig
+import com.smolkat.seedpaw.core.CatEntity
 import com.smolkat.seedpaw.core.FoodTier
 import com.smolkat.seedpaw.core.GameMath
 import com.smolkat.seedpaw.core.GameSnapshot
+import com.smolkat.seedpaw.core.Milestone
 import com.smolkat.seedpaw.core.StarterQuest
 import com.smolkat.seedpaw.core.ToyItem
 import com.smolkat.seedpaw.data.GameController
@@ -15,7 +19,8 @@ import com.smolkat.seedpaw.data.GameController
 class HabitatTab(
     private val context: Context,
     private val controller: GameController,
-    private val onBanner: (String, Boolean) -> Unit
+    private val onBanner: (String, Boolean) -> Unit,
+    private val onNavigateTab: (Int) -> Unit
 ) : ScrollView(context) {
     private enum class RosterFilter(val label: String) {
         ALL("All"),
@@ -46,7 +51,14 @@ class HabitatTab(
     init {
         isVerticalScrollBarEnabled = false
         habitatCanvas.onCatPetted = { cat ->
-            onBanner("${cat.traits.displayName} purred! ♥ (tap again to inspect)", false)
+            controller.collectPurrGift { coins, gotBait ->
+                if (coins > 0L) {
+                    val baitTxt = if (gotBait) " +1 Bait!" else ""
+                    onBanner("${cat.traits.displayName} purred! +${GameMath.formatCompact(coins)}c$baitTxt ♥", gotBait)
+                } else {
+                    onBanner("${cat.traits.displayName} purred! ♥ (tap again to inspect)", false)
+                }
+            }
         }
         habitatCanvas.onCatDoubleTapped = { cat ->
             Dialogs.showCatDetail(context, cat, controller, currentPalette)
@@ -64,6 +76,11 @@ class HabitatTab(
         habitatCanvas.visitingCats = snap.cats
         habitatCanvas.activeFood = snap.activeFood
         habitatCanvas.ownedToys = snap.ownedToys
+        habitatCanvas.partyActive = snap.partyRemainingMinutes > 0
+
+        val readyMilestones = Milestone.entries.count {
+            !snap.claimedMilestones.contains(it) && Dialogs.milestoneProgress(snap, it) >= it.target
+        }
 
         val sig = buildString {
             append(snap.themeMode.name).append('|')
@@ -73,6 +90,10 @@ class HabitatTab(
             append(snap.extraHabitatSlots).append('|')
             append(snap.habitatCapacity).append('|')
             append(snap.activeHabitatCount).append('|')
+            append(snap.purrEnergy).append('|')
+            append(snap.partyRemainingMinutes).append('|')
+            append(snap.harmonyBonusBps).append('|')
+            append(readyMilestones).append('/').append(snap.claimedMilestones.size).append('|')
             append(snap.cats.joinToString(",") { "${it.id}:${it.isListed}:${it.inHabitat}:${it.isSandbox}" }).append('|')
             append(snap.pendingOfflineReport != null).append('|')
             append(snap.totalYieldPerMin).append('|')
@@ -124,7 +145,7 @@ class HabitatTab(
         content.addView(
             UiTheme.label(
                 context,
-                "Tip: Tap cats in the room to pet ♥ • Double-tap to inspect",
+                "Tap cats to pet (Purr ♥ ${snap.purrEnergy}/${snap.maxPurrEnergy}) • Double-tap to inspect",
                 10.5f, p.textSecondary
             ).apply {
                 gravity = Gravity.CENTER_HORIZONTAL
@@ -137,53 +158,141 @@ class HabitatTab(
             orientation = LinearLayout.HORIZONTAL
             layoutParams = UiTheme.marginTop(context, 8f)
         }
+        val effectiveYpm = if (snap.partyRemainingMinutes > 0) snap.totalYieldPerMin * 2L else snap.totalYieldPerMin
+        val ypmColor = if (snap.partyRemainingMinutes > 0) p.positive else p.coin
         statsRow.addView(statTile("APPEAL", "${snap.habitatAppeal}", p.accent, p), LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply { rightMargin = UiTheme.dp(context, 5f) })
-        statsRow.addView(statTile("YIELD / MIN", "+${GameMath.formatCoins(snap.totalYieldPerMin)}", p.coin, p), LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply { leftMargin = UiTheme.dp(context, 2f); rightMargin = UiTheme.dp(context, 2f) })
+        statsRow.addView(statTile("YIELD / MIN", "+${GameMath.formatCompact(effectiveYpm)}", ypmColor, p), LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply { leftMargin = UiTheme.dp(context, 2f); rightMargin = UiTheme.dp(context, 2f) })
         statsRow.addView(statTile("HABITAT", "${snap.activeHabitatCount} / ${snap.habitatCapacity}", p.shard, p), LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply { leftMargin = UiTheme.dp(context, 5f) })
         content.addView(statsRow)
 
-        // First Steps starter goals (auto-hides once all 4 are claimed)
+        // Active Play Boosters (Purr Hearts + Harmony + Catnip Rush 2x)
+        val rushCard = UiTheme.card(context, p, 16f, high = true).apply { layoutParams = UiTheme.marginTop(context, 10f) }
+        val rushTop = LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        val rushMeta = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
+        val heartsStr = "♥".repeat(snap.purrEnergy) + "♡".repeat((snap.maxPurrEnergy - snap.purrEnergy).coerceAtLeast(0))
+        rushMeta.addView(UiTheme.label(context, "Purr Hearts: $heartsStr  •  Harmony +${GameMath.formatBps(snap.harmonyBonusBps)}", 11.5f, p.textPrimary, bold = true))
+        val rushSub = if (snap.partyRemainingMinutes > 0) {
+            "🎉 Catnip Rush active: ${snap.partyRemainingMinutes}m left (2× Yield!)"
+        } else {
+            "Mix coat patterns for Harmony bonus • Activate 2× Rush"
+        }
+        rushMeta.addView(UiTheme.label(context, rushSub, 10.5f, if (snap.partyRemainingMinutes > 0) p.positive else p.textSecondary))
+        rushTop.addView(rushMeta, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+
+        if (snap.partyRemainingMinutes > 0) {
+            rushTop.addView(UiTheme.label(context, "2× ON", 11.5f, p.positive, bold = true))
+        } else {
+            rushTop.addView(
+                UiTheme.pillButton(
+                    context,
+                    "Rush (${GameMath.formatCompact(GameMath.PARTY_COST_COINS)}c+${GameMath.PARTY_COST_SHARDS}s)",
+                    p.accentSoft, p.accent, UiTheme.withAlpha(p.accent, 140), 10.5f
+                ) {
+                    controller.activateCatnipParty { UiTheme.celebrateHaptic(this) }
+                }
+            )
+        }
+        rushCard.addView(rushTop)
+        content.addView(rushCard)
+
+        // Guided Tutorial Card (points straight to the current next step!)
         if (snap.claimedQuests.size < StarterQuest.entries.size) {
-            val questCard = UiTheme.card(context, p, 16f, high = true).apply { layoutParams = UiTheme.marginTop(context, 12f) }
-            questCard.addView(UiTheme.label(context, "FIRST STEPS (${snap.claimedQuests.size}/${StarterQuest.entries.size})", 11f, p.accent, bold = true))
-            StarterQuest.entries.forEach { q ->
-                if (snap.claimedQuests.contains(q)) return@forEach
-                val done = snap.completedQuests.contains(q)
-                val row = LinearLayout(context).apply {
-                    orientation = LinearLayout.HORIZONTAL
-                    gravity = Gravity.CENTER_VERTICAL
-                    layoutParams = UiTheme.marginTop(context, 8f)
-                }
-                val info = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
-                info.addView(UiTheme.label(context, q.title, 12.5f, if (done) p.positive else p.textPrimary, bold = true))
-                val rewardTxt = buildString {
-                    append("+${q.rewardCoins}c")
-                    if (q.rewardShards > 0) append(" +${q.rewardShards}s")
-                    if (q.rewardBait > 0) append(" +${q.rewardBait} Bait")
-                }
-                info.addView(UiTheme.label(context, "${q.desc} • $rewardTxt", 10.5f, p.textSecondary))
-                row.addView(info, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
-                if (done) {
-                    row.addView(UiTheme.pillButton(context, "Claim", p.positive, 0xFF0A1412.toInt(), sizeSp = 11f) {
-                        controller.claimQuestReward(q) { UiTheme.celebrateHaptic(this) }
-                    })
-                } else {
-                    row.addView(UiTheme.label(context, "Active", 10.5f, p.textSecondary))
-                }
-                questCard.addView(row)
+            val guideCard = UiTheme.card(context, p, 16f, high = true).apply { layoutParams = UiTheme.marginTop(context, 10f) }
+            val top = LinearLayout(context).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
             }
-            content.addView(questCard)
+            top.addView(
+                UiTheme.label(context, "GUIDE • STEP ${snap.claimedQuests.size + 1}/${StarterQuest.entries.size}", 11f, p.accent, bold = true),
+                LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+            )
+            top.addView(UiTheme.label(context, "${snap.claimedQuests.size} / ${StarterQuest.entries.size} done", 10.5f, p.textSecondary, tabular = true))
+            guideCard.addView(top)
+            guideCard.addView(ProgressBar(context, null, android.R.attr.progressBarStyleHorizontal).apply {
+                max = StarterQuest.entries.size
+                progress = snap.claimedQuests.size
+                progressTintList = android.content.res.ColorStateList.valueOf(p.accent)
+                progressBackgroundTintList = android.content.res.ColorStateList.valueOf(p.surface)
+                layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, UiTheme.dp(context, 6f)).apply {
+                    topMargin = UiTheme.dp(context, 6f)
+                }
+            })
+
+            val nextQuest = StarterQuest.entries.first { !snap.claimedQuests.contains(it) }
+            val done = snap.completedQuests.contains(nextQuest)
+            val row = LinearLayout(context).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                layoutParams = UiTheme.marginTop(context, 10f)
+            }
+            val info = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
+            info.addView(UiTheme.label(context, nextQuest.title, 13.5f, if (done) p.positive else p.textPrimary, bold = true))
+            val rewardTxt = buildString {
+                append("+${nextQuest.rewardCoins}c")
+                if (nextQuest.rewardShards > 0) append(" +${nextQuest.rewardShards}s")
+                if (nextQuest.rewardBait > 0) append(" +${nextQuest.rewardBait} Bait")
+            }
+            info.addView(UiTheme.label(context, "${nextQuest.desc} • $rewardTxt", 11f, p.textSecondary))
+            row.addView(info, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+            if (done) {
+                row.addView(UiTheme.pillButton(context, "Claim!", p.positive, 0xFF0A1412.toInt(), sizeSp = 11.5f) {
+                    controller.claimQuestReward(nextQuest) { UiTheme.celebrateHaptic(this) }
+                })
+            } else {
+                row.addView(UiTheme.pillButton(context, "Go →", p.accent, 0xFF100F1B.toInt(), sizeSp = 11.5f) {
+                    when (nextQuest) {
+                        StarterQuest.SCOUT_ONE, StarterQuest.FUSE_CATS -> onNavigateTab(1)
+                        StarterQuest.REFILL_FOOD -> foodCardRef?.let { smoothScrollTo(0, it.top) }
+                        StarterQuest.TRADE_MARKET -> onNavigateTab(2)
+                    }
+                })
+            }
+            guideCard.addView(row)
+            content.addView(guideCard)
         }
 
-        // Food Bowls (consumable currency sink)
-        val foodCard = UiTheme.card(context, p).apply { layoutParams = UiTheme.marginTop(context, 12f) }
+        // Tiered Milestones Trophy Strip
+        val mileCard = UiTheme.card(context, p, 16f, high = false).apply {
+            layoutParams = UiTheme.marginTop(context, 10f)
+            setOnClickListener { Dialogs.showMilestonesModal(context, controller, p) }
+        }
+        val mileRow = LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        val mileInfo = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
+        mileInfo.addView(UiTheme.label(context, "MILESTONES (${snap.claimedMilestones.size}/${Milestone.entries.size})", 11f, p.textSecondary, bold = true))
+        val mileSub = if (readyMilestones > 0) "$readyMilestones milestone reward(s) ready to claim!" else "Unlock long-term Coin, Shard & Catalyst rewards"
+        mileInfo.addView(UiTheme.label(context, mileSub, 12f, if (readyMilestones > 0) p.positive else p.textPrimary, bold = readyMilestones > 0))
+        mileRow.addView(mileInfo, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+        mileRow.addView(
+            UiTheme.pillButton(
+                context,
+                if (readyMilestones > 0) "Claim ($readyMilestones)" else "View All",
+                if (readyMilestones > 0) p.positive else p.surfaceHigh,
+                if (readyMilestones > 0) 0xFF0A1412.toInt() else p.textPrimary,
+                p.stroke,
+                11f
+            ) {
+                Dialogs.showMilestonesModal(context, controller, p)
+            }
+        )
+        mileCard.addView(mileRow)
+        content.addView(mileCard)
+
+        // Food Bowls
+        val foodCard = UiTheme.card(context, p).apply { layoutParams = UiTheme.marginTop(context, 10f) }
         foodCardRef = foodCard
         val foodStatus = if (snap.activeFood != null) {
             "${snap.activeFood.displayName} • ${snap.foodRemainingMinutes}m left (+25% yield)"
         } else {
             "Bowl empty — refill to boost visits & yield!"
         }
-        foodCard.addView(UiTheme.label(context, "FOOD BOWL (CONSUMABLE SINK)", 11f, p.textSecondary, bold = true))
+        val foodTitle = if (EditionConfig.IS_PLAYTESTER) "FOOD BOWL (CONSUMABLE SINK)" else "FOOD BOWL"
+        foodCard.addView(UiTheme.label(context, foodTitle, 11f, p.textSecondary, bold = true))
         foodCard.addView(UiTheme.label(context, foodStatus, 13.5f, if (snap.activeFood != null) p.textPrimary else p.warning, bold = true))
 
         val bowlRow = LinearLayout(context).apply {
@@ -215,8 +324,8 @@ class HabitatTab(
         foodCard.addView(bowlRow)
         content.addView(foodCard)
 
-        // Toys & Habitat Expansion (permanent upgrades)
-        val toyCard = UiTheme.card(context, p).apply { layoutParams = UiTheme.marginTop(context, 12f) }
+        // Toys & Habitat Expansion (exponential progression upgrades)
+        val toyCard = UiTheme.card(context, p).apply { layoutParams = UiTheme.marginTop(context, 10f) }
         toyCard.addView(UiTheme.label(context, "HABITAT TOYS & EXPANSION", 11f, p.textSecondary, bold = true))
 
         if (snap.extraHabitatSlots < GameMath.MAX_EXTRA_HABITAT_SLOTS) {
@@ -228,7 +337,7 @@ class HabitatTab(
             }
             val info = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
             info.addView(UiTheme.label(context, "Expand Habitat (+1 Active Slot)", 13.5f, p.accent, bold = true))
-            info.addView(UiTheme.label(context, "${snap.extraHabitatSlots}/${GameMath.MAX_EXTRA_HABITAT_SLOTS} expansions • Raises yield & perk cap", 11f, p.textSecondary))
+            info.addView(UiTheme.label(context, "${snap.extraHabitatSlots}/${GameMath.MAX_EXTRA_HABITAT_SLOTS} expansions • Raises active cat cap", 11f, p.textSecondary))
             expRow.addView(info, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
             expRow.addView(UiTheme.pillButton(context, "${GameMath.formatCompact(expCost)}c", p.accentSoft, p.accent, UiTheme.withAlpha(p.accent, 140), 11.5f) {
                 controller.upgradeHabitatSlot { UiTheme.celebrateHaptic(this) }
@@ -259,8 +368,8 @@ class HabitatTab(
         }
         content.addView(toyCard)
 
-        // Full Cat Roster with Filter & Sort (never hides cats #7+!)
-        val rosterCard = UiTheme.card(context, p).apply { layoutParams = UiTheme.marginTop(context, 12f) }
+        // Full Cat Roster with Filter & Sort
+        val rosterCard = UiTheme.card(context, p).apply { layoutParams = UiTheme.marginTop(context, 10f) }
         val rosterHeader = LinearLayout(context).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
@@ -305,7 +414,7 @@ class HabitatTab(
         }.let { list ->
             when (rosterSort) {
                 RosterSort.YIELD -> list.sortedByDescending { it.traits.baseYieldPerMin }
-                RosterSort.RARITY -> list.sortedWith(compareByDescending<com.smolkat.seedpaw.core.CatEntity> { it.traits.rarity.ordinal }.thenByDescending { it.traits.baseYieldPerMin })
+                RosterSort.RARITY -> list.sortedWith(compareByDescending<CatEntity> { it.traits.rarity.ordinal }.thenByDescending { it.traits.baseYieldPerMin })
                 RosterSort.NEWEST -> list.sortedByDescending { it.id }
             }
         }
