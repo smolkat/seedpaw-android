@@ -450,10 +450,17 @@ class BossArenaCanvasView(context: Context) : View(context) {
             canvas.drawCircle(bx, by, innerR, strokePaint)
         }
 
-        // Boss sprite
+        // Boss sprite (radiant pulsing gold halo on Sovereign Tier V!)
         val staggered = active && now < staggeredUntilMs
+        val isSovereign = difficulty == BossDifficulty.SOVEREIGN
         val size = (if (active && now < hitFlashUntilMs) 114f else 126f) * dp
-        fillPaint.color = UiTheme.withAlpha(if (staggered) 0xFFFBBF24.toInt() else boss.accentArgb, if (staggered) 110 else 65)
+        if (isSovereign) {
+            val pulse = 62f + sin((now % 10_000L) / 180f) * 6f
+            strokePaint.color = UiTheme.withAlpha(0xFFFBBF24.toInt(), 210)
+            strokePaint.strokeWidth = 3.5f * dp
+            canvas.drawCircle(bx, by, pulse * dp, strokePaint)
+        }
+        fillPaint.color = UiTheme.withAlpha(if (staggered || isSovereign) 0xFFFBBF24.toInt() else boss.accentArgb, if (staggered) 110 else if (isSovereign) 90 else 65)
         canvas.drawCircle(bx, by, 58f * dp, fillPaint)
 
         cachedBossBmp?.let { bmp ->

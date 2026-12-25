@@ -15,7 +15,8 @@ enum class BossDifficulty(
     NORMAL("Normal", "I", 100, 100, 100, 1L, 350, 1, 0xFF34D399.toInt(), 0),
     FIERCE("Fierce", "II", 190, 145, 210, 2L, 750, 1, 0xFF38BDF8.toInt(), 1),
     ASCENDED("Ascended", "III", 340, 200, 420, 4L, 1_400, 2, 0xFFC084FC.toInt(), 2),
-    MYTHIC("Mythic", "IV", 600, 280, 820, 7L, 2_400, 2, 0xFFF472B6.toInt(), 3);
+    MYTHIC("Mythic", "IV", 600, 280, 820, 7L, 2_400, 2, 0xFFF472B6.toInt(), 3),
+    SOVEREIGN("Sovereign", "V", 950, 360, 1_500, 12L, 3_600, 3, 0xFFFBBF24.toInt(), 3);
 
     fun isUnlocked(clearsOfPrevTier: Int): Boolean =
         this == NORMAL || clearsOfPrevTier >= reqPrevClears
@@ -52,6 +53,7 @@ data class BossLogRecord(
         BossDifficulty.FIERCE -> killsAt(BossDifficulty.NORMAL) >= diff.reqPrevClears
         BossDifficulty.ASCENDED -> killsAt(BossDifficulty.FIERCE) >= diff.reqPrevClears
         BossDifficulty.MYTHIC -> killsAt(BossDifficulty.ASCENDED) >= diff.reqPrevClears
+        BossDifficulty.SOVEREIGN -> killsAt(BossDifficulty.MYTHIC) >= diff.reqPrevClears
     }
 }
 
@@ -71,12 +73,20 @@ data class BossArenaResult(
     val xpEarned: Long,
     val droppedUnique: GearTemplate? = null,
     val isNewPersonalBest: Boolean = false,
+    val isFeaturedBounty: Boolean = false,
     val leveledUpTo: Int? = null,
     val tipText: String = ""
 )
 
 object BossCombatMath {
     const val UNIQUE_DRY_PITY = 12
+
+    /** Rotating Featured Boss Bounty grants +50% bonus Coins & Dust! */
+    fun featuredBoss(marketTick: Long): GuardianBoss {
+        val entries = GuardianBoss.entries
+        val idx = (((marketTick.coerceAtLeast(0L) / 6L) % entries.size.toLong()).toInt()).coerceIn(0, entries.lastIndex)
+        return entries[idx]
+    }
 
     fun weaknessElement(boss: GuardianBoss): PatternElement = when (boss) {
         GuardianBoss.BRAMBLE_BADGER -> PatternElement.VERDANT
@@ -91,7 +101,8 @@ object BossCombatMath {
         leadCat: CatEntity?,
         loadout: LoadoutSummary,
         activeFood: FoodTier?,
-        ascensionStars: Int
+        ascensionStars: Int,
+        whetstoneActive: Boolean = false
     ): BossCombatProfile {
         val rarity = leadCat?.traits?.rarity ?: Rarity.COMMON
         val element = leadCat?.traits?.pattern?.element ?: PatternElement.PURE
@@ -105,13 +116,15 @@ object BossCombatMath {
 
         val ascensionMultPct = 100 + ascensionStars.coerceAtLeast(0) * 15
         val elemDmgMult = if (strong) 128 else 100
+        val tonicMult = if (whetstoneActive) 125 else 100
         val rawBaseHit = 12 + rarity.bossAtkBonus + g.atk
-        val baseHitDmg = ((rawBaseHit * elemDmgMult) / 100 * ascensionMultPct / 100).coerceAtLeast(10)
+        val baseHitDmg = ((((rawBaseHit * elemDmgMult) / 100) * ascensionMultPct / 100) * tonicMult / 100).coerceAtLeast(10)
 
         val critChance = (800 +
             (if (element == PatternElement.SHADOW) 800 else 0) +
+            (if (whetstoneActive) 1_000 else 0) +
             g.critChanceBps +
-            (activeFood?.bossCritBps ?: 0)).coerceIn(500, 7_500)
+            (activeFood?.bossCritBps ?: 0)).coerceIn(500, 8_500)
         val critDmgMult = 165 + (rarity.critDmgBonusBps / 100) + (g.critDmgBps / 100)
         val armorBreak = (1_000 + rarity.armorBreakBps + g.armorBreakBps).coerceIn(800, 8_000)
         val doubleHit = (rarity.doubleHitChanceBps + g.doubleHitBps).coerceIn(0, 7_000)
@@ -140,12 +153,14 @@ object BossCombatMath {
             BossDifficulty.FIERCE -> 1_050L
             BossDifficulty.ASCENDED -> 900L
             BossDifficulty.MYTHIC -> 780L
+            BossDifficulty.SOVEREIGN -> 680L
         }
         val speedFactor = when (difficulty) {
             BossDifficulty.NORMAL -> 1.0f
             BossDifficulty.FIERCE -> 0.90f
             BossDifficulty.ASCENDED -> 0.80f
             BossDifficulty.MYTHIC -> 0.72f
+            BossDifficulty.SOVEREIGN -> 0.65f
         }
 
         val elemLabel = when {

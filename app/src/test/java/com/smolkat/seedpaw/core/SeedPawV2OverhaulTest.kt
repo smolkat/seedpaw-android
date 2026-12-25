@@ -94,9 +94,85 @@ class SeedPawV2OverhaulTest {
             assertTrue("Skill $skill must have Lv 50 mastery unlock", unlocks.any { it.level == 50 })
             assertTrue("Skill $skill must have mid-high unlocks", unlocks.any { it.level >= 20 && it.level < 50 })
         }
-        assertEquals(8, SanctuaryChapter.entries.size)
+        assertEquals(9, SanctuaryChapter.entries.size)
         assertFalse(BossDifficulty.FIERCE.isUnlocked(0))
         assertTrue(BossDifficulty.FIERCE.isUnlocked(1))
+        assertFalse(BossDifficulty.SOVEREIGN.isUnlocked(2))
+        assertTrue(BossDifficulty.SOVEREIGN.isUnlocked(3))
+    }
+
+    @Test
+    fun shopGearCoversAllTiersAndGapsWithMerchantAndCelestialSets() {
+        val shop = GearTemplate.shopItems()
+        assertTrue("Shop must offer 12+ tiered purchasable items", shop.size >= 12)
+        for (tier in ItemTier.entries) {
+            assertTrue("Tier $tier must have at least 1 purchasable shop item", shop.any { it.tier == tier })
+        }
+        // Verify previously missing slot/tier gaps are now filled
+        assertTrue(GearTemplate.entries.any { it.slot == GearSlot.TOOL && it.tier == ItemTier.T1 })
+        assertTrue(GearTemplate.entries.any { it.slot == GearSlot.ACCESSORY && it.tier == ItemTier.T2 })
+        assertTrue(GearTemplate.entries.any { it.slot == GearSlot.TOOL && it.tier == ItemTier.T3 })
+        assertTrue(GearTemplate.entries.any { it.slot == GearSlot.WEAPON && it.tier == ItemTier.T6 })
+
+        val m1 = OwnedGearItem(1L, GearTemplate.GUILD_KNIFE, 0, true)
+        val m2 = OwnedGearItem(2L, GearTemplate.AMBER_PENDANT, 0, true)
+        val mLoad = GearMath.summarizeLoadout(listOf(m1, m2))
+        assertTrue(mLoad.activeSetBonuses.any { it.first == GearSet.MERCHANT })
+
+        val c1 = OwnedGearItem(3L, GearTemplate.CELESTIAL_REAVER, 0, true)
+        val c2 = OwnedGearItem(4L, GearTemplate.CELESTIAL_VESTMENTS, 0, true)
+        val c3 = OwnedGearItem(5L, GearTemplate.CELESTIAL_SIGNET, 0, true)
+        val c4 = OwnedGearItem(6L, GearTemplate.CELESTIAL_ASTROLABE, 0, true)
+        val cLoad = GearMath.summarizeLoadout(listOf(c1, c2, c3, c4))
+        assertTrue(cLoad.activeSetBonuses.any { it.first == GearSet.CELESTIAL && it.second.startsWith("4pc") })
+        assertTrue("T6 4pc Celestial must exceed T5 baseline power", cLoad.totalPower > 900)
+    }
+
+    @Test
+    fun economyClosesBaitAndCatalystArbitragePrinters() {
+        val evFloor = Rarity.entries.sumOf { it.weightBps.toLong() * it.marketFloorCoins } / 10_000L
+        assertTrue("Bait base price must exceed floor EV", CommodityType.BAIT_TICKET.basePrice > evFloor)
+        assertTrue("Scout cost must exceed Bait base price", GameMath.SCOUT_COIN_COST > CommodityType.BAIT_TICKET.basePrice)
+        // Mythic -> Prismatic fusion with Catalyst must remain a net sink at base price
+        val mythicToPrismCost = 3 * Rarity.MYTHIC.marketFloorCoins + (Rarity.MYTHIC.fusionCostCoins / 2L) + CommodityType.FUSION_CATALYST.basePrice
+        assertTrue("Mythic->Prismatic w/ Catalyst ($mythicToPrismCost) must exceed Prismatic floor (${Rarity.PRISMATIC.marketFloorCoins})", mythicToPrismCost > Rarity.PRISMATIC.marketFloorCoins)
+    }
+
+    @Test
+    fun ascensionPreventsInfiniteSpamAndRequiresEscalatingTribute() {
+        val s0 = GameSnapshot(
+            coins = 5_000L, shards = 0L, commodities = emptyMap(), cats = emptyList(),
+            activeFood = null, foodRemainingMinutes = 0, ownedToys = emptySet(),
+            catdexStamps = emptySet(), totalYieldPerMin = 0L, habitatAppeal = 10,
+            epicPity = 0, mythicPity = 0, marketTick = 24L,
+            commodityOrders = emptyList(), catListings = emptyList(), traitBounties = emptyList(),
+            priceHistory = emptyList(), recentEvents = emptyList(),
+            metrics = FaucetSinkMetrics(0, 0, 0, 0, 0, 0, 0),
+            ledgerAudit = LedgerAudit(0, 0, 0, 0, 0, true),
+            marketSavvyCount = 0, effectiveTaxBps = 250L, themeMode = ThemeMode.LIGHT,
+            pendingOfflineReport = null, lastScoutedCat = null,
+            claimedChapters = setOf(SanctuaryChapter.CH6_LOFT), ascensionStars = 0
+        )
+        assertTrue("Star 1 allowed after Chapter VI", s0.canAscend)
+        val s1Blocked = s0.copy(ascensionStars = 1, coins = 5_000L)
+        assertFalse("Star 2 must be blocked without tribute & Mythic kills!", s1Blocked.canAscend)
+        val s1Ready = s0.copy(
+            ascensionStars = 1,
+            coins = GameMath.ascensionCoinRequirement(1),
+            bossLogs = mapOf(GuardianBoss.BRAMBLE_BADGER to BossLogRecord(GuardianBoss.BRAMBLE_BADGER, mapOf(BossDifficulty.MYTHIC to 2)))
+        )
+        assertTrue("Star 2 allowed when coin tribute & Mythic kills met", s1Ready.canAscend)
+    }
+
+    @Test
+    fun whetstoneTonicAndFeaturedBossWorkCleanly() {
+        val empty = GearMath.summarizeLoadout(emptyList())
+        val base = BossCombatMath.buildProfile(GuardianBoss.BRAMBLE_BADGER, BossDifficulty.NORMAL, null, empty, null, 0, whetstoneActive = false)
+        val buffed = BossCombatMath.buildProfile(GuardianBoss.BRAMBLE_BADGER, BossDifficulty.NORMAL, null, empty, null, 0, whetstoneActive = true)
+        assertTrue(buffed.baseHitDmg > base.baseHitDmg)
+        assertTrue(buffed.critChanceBps > base.critChanceBps)
+        assertEquals(BossCombatMath.featuredBoss(0L), BossCombatMath.featuredBoss(5L))
+        assertTrue(BossCombatMath.featuredBoss(0L) != BossCombatMath.featuredBoss(6L))
     }
 
     @Test

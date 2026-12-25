@@ -10,16 +10,16 @@ enum class CommodityType(
     val description: String
 ) {
     BAIT_TICKET(
-        "Bait Ticket", "Bait", 700L, 280L, 2_400L, 0xFF38BDF8.toInt(),
-        "Saves Coins vs 820c Scout when bought on dips"
+        "Bait Ticket", "Bait", 880L, 540L, 2_800L, 0xFF38BDF8.toInt(),
+        "Saves Coins vs 920c Scout when bought on dips"
     ),
     CATNIP_SHARD(
-        "Catnip Shard", "Shard", 420L, 140L, 2_800L, 0xFF34D399.toInt(),
-        "Crafting & Tempering gem dropped by Bosses & Trails"
+        "Catnip Shard", "Shard", 680L, 300L, 3_800L, 0xFF34D399.toInt(),
+        "Crafting, Shop & Tempering gem from Bosses & Trails"
     ),
     FUSION_CATALYST(
-        "Fusion Catalyst", "Catalyst", 520L, 180L, 3_200L, 0xFFC084FC.toInt(),
-        "Halves Harmony Fusion coin burn for profitable upgrades"
+        "Fusion Catalyst", "Catalyst", 1_250L, 620L, 5_400L, 0xFFC084FC.toInt(),
+        "Halves Harmony Fusion coin burn for Epic/Mythic upgrades"
     )
 }
 
@@ -38,7 +38,8 @@ enum class FoodTier(
     KIBBLE("Kibble Bowl", 120L, 60, 12, 25, 0, 0, 0, 1, 0xFFD97706.toInt()),
     SALMON("Salmon Bites", 650L, 90, 32, 45, 600, 10, 0, 2, 0xFFFB7185.toInt()),
     SASHIMI("Sashimi Platter", 3_200L, 120, 60, 75, 1_200, 20, 500, 3, 0xFF38BDF8.toInt()),
-    TRUFFLE("Golden Feast", 14_000L, 180, 100, 120, 2_000, 35, 1_000, 6, 0xFFFBBF24.toInt());
+    TRUFFLE("Golden Feast", 14_000L, 180, 100, 120, 2_000, 35, 1_000, 6, 0xFFFBBF24.toInt()),
+    AMBROSIA("Ambrosia Feast", 65_000L, 240, 150, 175, 2_800, 50, 1_500, 8, 0xFFF472B6.toInt());
 
     fun buffSummary(): String {
         val parts = mutableListOf("+${yieldBonusPct}% Yield")
@@ -62,7 +63,30 @@ enum class ToyItem(
     CARDBOARD_FORT("Cardboard Fort", 1_800L, 0L, 26, 900, "+9% Yield • +10 Max HP", 0xFFD97706.toInt()),
     SCRATCH_TOWER("Scratch Tower", 9_500L, 5L, 44, 1_600, "+16% Yield • +5% Crit DMG", 0xFF34D399.toInt()),
     MOON_HAMMOCK("Moon Hammock", 48_000L, 18L, 68, 2_500, "+25% Yield • +10% Offline Bait", 0xFF818CF8.toInt()),
-    STAR_FOUNTAIN("Star Fountain", 260_000L, 60L, 98, 4_000, "+40% Yield • +8% Unique Luck", 0xFF38BDF8.toInt())
+    STAR_FOUNTAIN("Star Fountain", 260_000L, 60L, 98, 4_000, "+40% Yield • +8% Unique Luck", 0xFF38BDF8.toInt()),
+    CELESTIAL_ORRERY("Celestial Orrery", 1_200_000L, 120L, 140, 6_000, "+60% Yield • +12% Unique Luck", 0xFFF472B6.toInt())
+}
+
+enum class ShopElixir(
+    val displayName: String,
+    val costCoins: Long,
+    val costShards: Long,
+    val chargesGranted: Int,
+    val effectText: String,
+    val accentArgb: Int
+) {
+    WHETSTONE_TONIC(
+        "Whetstone Tonic", 2_500L, 2L, 3,
+        "+25% Boss ATK & +10% Crit (3 Boss fights)", 0xFFFB7185.toInt()
+    ),
+    GILDED_INCENSE(
+        "Gilded Incense", 3_200L, 3L, 3,
+        "+35% Loot/Dust & +8% Unique Luck (3 Runs)", 0xFFFBBF24.toInt()
+    ),
+    SUNLIT_BREW(
+        "Sunlit Brew", 1_800L, 1L, 2,
+        "Instant +2 ⚡ Stamina (skip rest!)", 0xFF34D399.toInt()
+    )
 }
 
 enum class OrderSide { BUY, SELL }
@@ -143,6 +167,8 @@ enum class LedgerTxType(val label: String, val isFaucet: Boolean, val isSink: Bo
     MILESTONE_REWARD("Milestone", true, false),
     FORAGE_LOOT("Forage Loot", true, false),
     GEAR_UPGRADE("Armory Forge", false, true),
+    GEAR_SHOP("Guild Armory Shop", false, true),
+    ELIXIR_PURCHASE("Tactical Elixir", false, true),
     GEAR_SALVAGE("Gear Salvage", true, false),
     BOSS_LOOT("Guardian Chest", true, false),
     CONTRACT_REWARD("Guild Contract", true, false),
@@ -182,7 +208,7 @@ enum class Milestone(
     TRADE_3("Street Trader", "Complete 3 Market trades or bounties", 3, 1_100L, 2L, 1L, 0L),
     TRADE_15("Market Mogul", "Complete 15 Market trades or bounties", 15, 16_000L, 6L, 2L, 2L),
     TOYS_3("Cozy Decorator", "Own 3 permanent Habitat toys", 3, 4_200L, 2L, 1L, 0L),
-    TOYS_5("Dream Sanctuary", "Own all 5 permanent Habitat toys", 5, 90_000L, 18L, 3L, 3L),
+    TOYS_5("Dream Sanctuary", "Own 5 permanent Habitat toys", 5, 90_000L, 18L, 3L, 3L),
     OWN_PRISMATIC("Prismatic Miracle", "Discover or fuse a Prismatic cat", 1, 180_000L, 25L, 4L, 5L)
 }
 

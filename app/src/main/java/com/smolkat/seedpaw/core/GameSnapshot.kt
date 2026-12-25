@@ -63,7 +63,9 @@ data class GameSnapshot(
     val gearInventory: List<OwnedGearItem> = emptyList(),
     val bossLogs: Map<GuardianBoss, BossLogRecord> = emptyMap(),
     val contracts: List<GuildContract> = emptyList(),
-    val selectedBossDiff: BossDifficulty = BossDifficulty.NORMAL
+    val selectedBossDiff: BossDifficulty = BossDifficulty.NORMAL,
+    val whetstoneCharges: Int = 0,
+    val incenseCharges: Int = 0
 ) {
     val loadout: LoadoutSummary by lazy { GearMath.summarizeLoadout(gearInventory) }
 
@@ -76,9 +78,18 @@ data class GameSnapshot(
         get() = cats.filter { !it.isListed && !it.isSandbox && it.inHabitat }.map { it.traits.pattern }.toSet().size
     val totalFusionsEstimate: Int get() = metrics.totalFusions
     fun bossLog(boss: GuardianBoss): BossLogRecord = bossLogs[boss] ?: BossLogRecord(boss)
+    val mythicOrHigherKills: Int
+        get() = bossLogs.values.sumOf { it.killsAt(BossDifficulty.MYTHIC) + it.killsAt(BossDifficulty.SOVEREIGN) }
+    val ascensionCoinReq: Long get() = GameMath.ascensionCoinRequirement(ascensionStars)
+    val ascensionKillReq: Int get() = GameMath.ascensionMythicKillRequirement(ascensionStars)
     val canAscend: Boolean
-        get() = claimedChapters.contains(SanctuaryChapter.CH6_LOFT) ||
-            bossLogs.values.any { it.killsAt(BossDifficulty.ASCENDED) >= 1 }
+        get() = if (ascensionStars == 0) {
+            claimedChapters.contains(SanctuaryChapter.CH6_LOFT) ||
+                bossLogs.values.any { it.killsAt(BossDifficulty.ASCENDED) >= 1 }
+        } else {
+            coins >= ascensionCoinReq && mythicOrHigherKills >= ascensionKillReq
+        }
+    val featuredBoss: GuardianBoss get() = BossCombatMath.featuredBoss(marketTick)
     fun isScoutTierUnlocked(tier: ScoutTier): Boolean = tier.isUnlocked(
         foragingLv = skillLevel(SkillType.FORAGING),
         alchemyLv = skillLevel(SkillType.ALCHEMY),

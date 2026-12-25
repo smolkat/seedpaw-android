@@ -351,6 +351,10 @@ class HabitatTab(
                 orientation = LinearLayout.HORIZONTAL
                 layoutParams = UiTheme.marginTop(context, 6f)
             }
+            val row3 = LinearLayout(context).apply {
+                orientation = LinearLayout.HORIZONTAL
+                layoutParams = UiTheme.marginTop(context, 6f)
+            }
             FoodTier.entries.forEachIndexed { idx, tier ->
                 val canAfford = snap.coins >= tier.costCoins
                 val curF = snap.activeFood
@@ -376,12 +380,17 @@ class HabitatTab(
                     ellipsize = null
                 }
                 val lp = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
-                    if (idx % 2 == 1) leftMargin = UiTheme.dp(context, 6f)
+                    if (idx < 4 && idx % 2 == 1) leftMargin = UiTheme.dp(context, 6f)
                 }
-                if (idx < 2) row1.addView(btn, lp) else row2.addView(btn, lp)
+                when {
+                    idx < 2 -> row1.addView(btn, lp)
+                    idx < 4 -> row2.addView(btn, lp)
+                    else -> row3.addView(btn, lp)
+                }
             }
             foodCard.addView(row1)
             foodCard.addView(row2)
+            foodCard.addView(row3)
             content.addView(foodCard)
         }
 

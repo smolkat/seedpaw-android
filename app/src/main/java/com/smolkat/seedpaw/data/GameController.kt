@@ -28,6 +28,7 @@ import com.smolkat.seedpaw.core.OwnedGearItem
 import com.smolkat.seedpaw.core.Rarity
 import com.smolkat.seedpaw.core.SanctuaryChapter
 import com.smolkat.seedpaw.core.ScoutTier
+import com.smolkat.seedpaw.core.ShopElixir
 import com.smolkat.seedpaw.core.StarterQuest
 import com.smolkat.seedpaw.core.ThemeMode
 import com.smolkat.seedpaw.core.ToyItem
@@ -478,6 +479,23 @@ class GameController(context: Context) {
             }.onFailure { err ->
                 notifyToast(err.message ?: "Expedition failed", false)
             }
+        }
+    }
+
+    fun buyShopGear(template: GearTemplate, onDone: ((OwnedGearItem) -> Unit)? = null) {
+        dbExecutor.execute {
+            db.buyShopGear(template).onSuccess { item ->
+                val eqNote = if (item.isEquipped) " (Equipped!)" else ""
+                notifyToast("Bought ${item.template.displayName} [${item.template.tier.badgeLabel}]$eqNote", true)
+                refreshSync()
+                onDone?.let { cb -> mainHandler.post { cb(item) } }
+            }.onFailure { err -> notifyToast(err.message ?: "Purchase failed", false) }
+        }
+    }
+
+    fun buyElixir(elixir: ShopElixir, onDone: (() -> Unit)? = null) {
+        runUnitAction("${elixir.displayName} ready!", celebratory = true, onSuccess = onDone) {
+            db.buyElixir(elixir)
         }
     }
 

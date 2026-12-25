@@ -10,9 +10,9 @@ object GameMath {
     const val SAVVY_BASE_DISCOUNT_BPS = 10L    // -0.10% at Common, scaled by rarity.perkPowerPct!
     const val LISTING_CANCEL_FEE_BPS = 100L    // 1.00% listing cancellation/expiry fee
     const val LISTING_CANCEL_MIN_FEE = 10L
-    const val SCOUT_COIN_COST = 820L           // Calibrated > base EV (778c) so blind scouting is a sink!
-    const val ASTRAL_SCOUT_COIN_COST = 2_400L  // Uncommon+ guaranteed, +2 pity
-    const val PARTY_COST_COINS = 1_400L
+    const val SCOUT_COIN_COST = 920L           // Calibrated > base EV (778c) & fair (~855c) so blind scouting is a sink!
+    const val ASTRAL_SCOUT_COIN_COST = 2_800L  // Uncommon+ guaranteed, +2 pity
+    const val PARTY_COST_COINS = 1_800L
     const val PARTY_COST_SHARDS = 2L
     const val PARTY_DURATION_MINUTES = 10
     const val MAX_PURR_ENERGY = 5
@@ -26,6 +26,17 @@ object GameMath {
 
     fun habitatCapacity(ownedToysCount: Int, extraSlots: Int): Int =
         BASE_HABITAT_SLOTS + ownedToysCount + extraSlots.coerceIn(0, MAX_EXTRA_HABITAT_SLOTS)
+
+    /** Escalating coin tribute required to Ascend beyond Star 1 (prevents infinite spam-ascend exploit). */
+    fun ascensionCoinRequirement(currentStars: Int): Long {
+        if (currentStars <= 0) return 0L
+        val next = (currentStars + 1).toLong()
+        return 150_000L * next * next
+    }
+
+    /** Required Mythic/Sovereign boss kills to unlock the next Ascension Star. */
+    fun ascensionMythicKillRequirement(currentStars: Int): Int =
+        if (currentStars <= 0) 0 else currentStars + 1
 
     /** Exponential slot upgrade sink: 600c, 2.4k, 9.6k, 38.4k, 153.6k, 614.4k */
     fun habitatSlotUpgradeCost(currentExtraSlots: Int): Long {
@@ -244,8 +255,10 @@ object GameMath {
         val rng = SplitMix64(entropySeed xor cappedSec)
         val shardChanceBps = (350 + (activeFood?.rarityLuckBps ?: 0) / 2 + activeCats.count { it.traits.rarity.isHighTier } * 150)
             .coerceAtMost(3_500)
-        val baitChanceBps = (400 + foragerBps + if (ownedToys.contains(ToyItem.MOON_HAMMOCK)) 1_000 else 0)
-            .coerceAtMost(4_500)
+        val baitChanceBps = (400 + foragerBps +
+            (if (ownedToys.contains(ToyItem.MOON_HAMMOCK)) 1_000 else 0) +
+            (if (ownedToys.contains(ToyItem.CELESTIAL_ORRERY)) 1_200 else 0))
+            .coerceAtMost(5_000)
 
         var shards = 0L
         var baits = 0L

@@ -165,14 +165,36 @@ class ProgressTab(
             hero.addView(
                 UiTheme.pillButton(
                     context,
-                    "✦ Ascend Sanctuary (+1 Astral Star • Keep Gear/Skills/Catdex)",
+                    "✦ Ascend Sanctuary (★${snap.ascensionStars} → ★${snap.ascensionStars + 1})",
                     0xFFC084FC.toInt(),
                     UiTheme.onAccent(p),
                     sizeSp = 11.5f
                 ) {
-                    SoundEngine.playLevelUp()
-                    controller.ascendSanctuary { UiTheme.celebrateHaptic(this) }
+                    val body = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
+                    body.addView(UiTheme.label(context, "ASCEND TO ★${snap.ascensionStars + 1} ASTRAL STAR", 16f, 0xFFC084FC.toInt(), bold = true))
+                    body.addView(UiTheme.label(
+                        context,
+                        "• Gain permanent +15% Yield, +20% Loot, +15% Boss DMG & +5% Unique Luck.\n" +
+                            "• Keep ALL Gear, Uniques, Skills, Catdex & Relics.\n" +
+                            "• Coins reset to ${GameMath.formatCoins(2_400L * (snap.ascensionStars + 1))}c (current: ${GameMath.formatCompact(snap.coins)}c).",
+                        12f, p.textPrimary
+                    ).apply { layoutParams = UiTheme.marginTop(context, 8f) })
+                    val dlg = UiTheme.themedDialog(context, p, body, closeText = "Cancel")
+                    body.addView(UiTheme.pillButton(context, "Confirm Ascension ✦", 0xFFC084FC.toInt(), UiTheme.onAccent(p), sizeSp = 12.5f) {
+                        dlg.dismiss()
+                        SoundEngine.playLevelUp()
+                        controller.ascendSanctuary { UiTheme.celebrateHaptic(this) }
+                    }.apply { layoutParams = UiTheme.marginTop(context, 12f) })
+                    dlg.show()
                 }.apply { layoutParams = UiTheme.marginTop(context, 8f) }
+            )
+        } else if (snap.ascensionStars > 0) {
+            hero.addView(
+                UiTheme.label(
+                    context,
+                    "Next Ascension ★${snap.ascensionStars + 1}: Need ${GameMath.formatCompact(snap.ascensionCoinReq)}c & ${snap.mythicOrHigherKills}/${snap.ascensionKillReq} Mythic/Sov kills",
+                    11f, p.warning, bold = true
+                ).apply { layoutParams = UiTheme.marginTop(context, 6f) }
             )
         }
         chroniclesContent.addView(hero)

@@ -208,6 +208,13 @@ enum class SanctuaryChapter(
         "Clear any Mythic Boss or Ascend once",
         "Sovereign Crest", "+35% Yield & +1 Max Stamina", 3_500L, 500L, 1,
         450_000L, 35L, 0L, 6L
+    ),
+    CH9_CELESTIAL(
+        "Chapter IX", "Celestial Court",
+        "Acquire T6 Celestial Armory gear and conquer a Sovereign Tier V Guardian.",
+        "Own 1 T6 item & clear any Sovereign Boss",
+        "Celestial Halo", "+45% Yield & -10% Fusion Cost", 4_500L, 1_000L, 1,
+        1_000_000L, 65L, 0L, 10L
     );
 
     fun isCompleted(snap: GameSnapshot): Boolean = when (this) {
@@ -222,6 +229,8 @@ enum class SanctuaryChapter(
             snap.bossLogs.values.any { it.killsAt(BossDifficulty.ASCENDED) >= 1 }
         CH8_SOVEREIGN -> snap.ascensionStars >= 1 ||
             snap.bossLogs.values.any { it.killsAt(BossDifficulty.MYTHIC) >= 1 }
+        CH9_CELESTIAL -> snap.gearInventory.any { it.template.tier == ItemTier.T6 } &&
+            snap.bossLogs.values.any { it.killsAt(BossDifficulty.SOVEREIGN) >= 1 }
     }
 
     fun progressLabel(snap: GameSnapshot): String = when (this) {
@@ -233,6 +242,7 @@ enum class SanctuaryChapter(
         CH6_LOFT -> "Caretak. Lv ${snap.skillLevel(SkillType.CARETAKING).coerceAtMost(9)}/9 • Catdex ${snap.catdexStamps.size.coerceAtMost(20)}/20"
         CH7_ASTRAL -> "Forag. Lv ${snap.skillLevel(SkillType.FORAGING).coerceAtMost(14)}/14 • Asc. Boss ${if (snap.bossLogs.values.any { it.killsAt(BossDifficulty.ASCENDED) >= 1 }) "1/1" else "0/1"}"
         CH8_SOVEREIGN -> if (isCompleted(snap)) "Complete!" else "Mythic Boss 0/1 or Ascend 0/1"
+        CH9_CELESTIAL -> "T6 Gear ${if (snap.gearInventory.any { it.template.tier == ItemTier.T6 }) "1/1" else "0/1"} • Sov. Boss ${if (snap.bossLogs.values.any { it.killsAt(BossDifficulty.SOVEREIGN) >= 1 }) "1/1" else "0/1"}"
     }
 }
 
@@ -265,12 +275,12 @@ object SkillMath {
     const val MAX_LEVEL = 50
     const val MAX_FORAGE_STAMINA = 6
 
-    // Rebalanced OSRS-inspired exponential curve (smooth Lv 1->14 journey, meaningful Lv 15->50 endgame).
+    // Smoother exponential curve (Lv 1->14 crisp, Lv 14->50 achievable ~613k XP vs old 2.1M wall).
     private val levelXpTable: LongArray = LongArray(MAX_LEVEL + 2).also { arr ->
         var points = 0.0
         arr[1] = 0L
         for (lvl in 1..MAX_LEVEL) {
-            points += lvl * 35.0 + 95.0 * 1.18.pow(lvl.toDouble())
+            points += lvl * 35.0 + 95.0 * 1.145.pow(lvl.toDouble())
             arr[lvl + 1] = points.toLong()
         }
     }
@@ -284,6 +294,7 @@ object SkillMath {
         SkillUnlock(SkillType.FORAGING, 8, "Moonlit Wharf & Crab Baron", "Wharf trail & Crab Baron Boss"),
         SkillUnlock(SkillType.FORAGING, 10, "T4 Starforged Blueprints", "Craft Starforged Halberd & Mantle"),
         SkillUnlock(SkillType.FORAGING, 14, "Astral Canopy & T5 Blueprints", "Stardust Moth & Astral Sovereign gear"),
+        SkillUnlock(SkillType.FORAGING, 18, "T6 Celestial Armory Shop", "Buy Celestial Reaver, Vestments, Signet & Astrolabe"),
         SkillUnlock(SkillType.FORAGING, 20, "Veteran Trailblazer", "+15% permanent Forage Loot bonus"),
         SkillUnlock(SkillType.FORAGING, 30, "Apex Guardian Slayer", "+10% permanent Boss Unique luck"),
         SkillUnlock(SkillType.FORAGING, 40, "Mythic Explorer", "+25% permanent Forage XP"),
